@@ -380,3 +380,4 @@ config.local.js
 config.local.ts
 
 data/
+AGENTS.md

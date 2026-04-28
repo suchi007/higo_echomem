@@ -1,0 +1,275 @@
+/**
+ * API 相关类型定义
+ * 对应 design/backend/api.md 中的数据模型
+ */
+
+// ==================== 会话 (Session) ====================
+
+export interface Session {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  isFavorite: boolean
+  sshEnvironmentId?: string
+  workDirectory?: string
+}
+
+// ==================== 消息 (Message) ====================
+
+export interface Section {
+  subSeq: number
+  type: 'reasoning' | 'content' | 'tool'
+  completed?: boolean
+  reasoning?: string
+  content?: string
+  toolname?: string
+  toolargs?: string  // JSON 字符串
+  argsReady?: boolean
+  toolrsp?: string   // JSON 字符串
+  viewState?: string // JSON 字符串
+  viewStateEventId?: number
+  toolExecutionState?: 'wait' | 'running' | 'completed' | 'error'
+}
+
+export interface Message {
+  seq: number
+  contextPath: string
+  usermsg: string
+  focus?: string
+  status: 'generating' | 'completed'
+  stopReason?: 'stop' | 'length' | 'error'
+  error?: string
+  createdAt: string
+  sections: Section[]
+  lastStreamingChunkIndex: number
+}
+
+export interface LatestFocusSnapshot {
+  focus?: string
+  seq?: number
+}
+
+// ==================== 会话 Skill ====================
+
+export interface SessionSkill {
+  id: string
+  name: string
+  description: string
+  version: string
+  isEnabled: boolean
+  isGlobal: boolean
+}
+
+// ==================== 全局 Skill ====================
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  version: string
+  isAutoEnabled: boolean
+  fileSize: number
+  createdAt: string
+  updatedAt: string
+}
+
+// ==================== 网络环境 ====================
+
+export interface NetworkEnvironment {
+  id: string
+  name: string
+  type: 'vpc' | 'public'
+  description?: string
+  createdAt: string
+  updatedAt: string
+}
+
+// ==================== SSH 环境 ====================
+
+export interface SSHEnvironment {
+  id: string
+  name: string
+  networkEnvironmentId: string
+  host: string
+  port: number
+  username: string
+  authType: 'password' | 'key'
+  status: 'CONNECTED' | 'DISCONNECTED' | 'ERROR'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CreateSSHEnvironmentRequest {
+  name: string
+  networkEnvironmentId: string
+  host: string
+  port: number
+  username: string
+  authType: 'password' | 'key'
+  authValue: string
+}
+
+export interface UpdateSSHEnvironmentRequest {
+  name?: string
+  networkEnvironmentId?: string
+  host?: string
+  port?: number
+  username?: string
+  authType?: 'password' | 'key'
+  authValue?: string
+}
+
+export interface HealthCheckResponse {
+  id: string
+  status: 'healthy' | 'unhealthy' | 'disconnected' | 'degraded' | 'unknown'
+  latency?: number
+  lastCheck?: string
+  issues?: string[]
+  message?: string
+}
+
+export interface ConnectResponse {
+  id: string
+  status: string
+  message: string
+}
+
+export interface RestartResponse {
+  id: string
+  status: string
+  message: string
+}
+
+export interface SSHUploadFileResult {
+  name: string
+  path: string
+  size: number
+  contentType: string
+  status: 'success' | 'failed'
+  error?: string
+}
+
+export interface SSHUploadResponse {
+  envId: string
+  path: string
+  summary: {
+    total: number
+    succeeded: number
+    failed: number
+    uploadedAt: string
+  }
+  files: SSHUploadFileResult[]
+}
+
+export interface AccessMapping {
+  id: string
+  sshEnvironmentId: string
+  label: string
+  envHash: string
+  domain: string
+  url: string
+  targetPort: number
+  status: 'active' | 'inactive' | 'error'
+  createdAt: string
+}
+
+export interface CreateAccessMappingRequest {
+  label?: string
+  targetPort: number
+}
+
+// ==================== 用户全局提示词 ====================
+
+export interface UserGlobalPromptSettings {
+  content: string
+  isConfigured: boolean
+  updatedAt?: string
+}
+
+// ==================== API 响应 ====================
+
+export interface ApiResponse<T> {
+  code: number
+  data: T
+  message?: string
+}
+
+// 消息列表响应
+export interface MessagesResponse {
+  latestSeq: number
+  latestContextSeq?: number
+  latestFocus?: LatestFocusSnapshot
+  title?: string  // 会话最新标题（首消息总结后更新）
+  messages: Message[]
+  hasMore: boolean  // 当前翻页方向是否还有更多消息
+}
+
+// 会话列表响应
+export interface SessionsResponse {
+  total: number
+  sessions: Session[]
+}
+
+// 错误响应
+export interface ErrorResponse {
+  code: number
+  data?: {
+    latestSeq?: number
+    latestContextSeq?: number
+    error?: 'SEQ_OUTDATED' | 'CONTEXT_SEQ_OUTDATED' | 'CONTEXT_BUSY'
+    message?: string
+  }
+  message: string
+}
+
+// ==================== 请求参数 ====================
+
+export interface SendMessageRequest {
+  content?: string
+  images?: string[]
+  /**
+   * 向新翻页/发送消息时使用
+   * - 传入数字：获取比该 seq 更新的消息（不包含该 seq）
+   * - 传入 'before_head'：获取最新 limit 条（首次加载推荐）
+   */
+  afterSeq?: number | 'before_head'
+  /**
+   * 向旧翻页时使用
+   * - 传入数字：获取比该 seq 更旧的消息（不包含该 seq）
+   * - 传入 'after_tail'：获取最新消息（发送消息场景推荐）
+   */
+  beforeSeq?: number | 'after_tail'
+  /** 返回消息数量限制，默认 20 */
+  limit?: number
+  contextPath: string
+  /** 客户端环境上下文，仅用于模型推理增强，不参与消息展示 */
+  clientContext?: ClientContext
+}
+
+export interface ClientContext {
+  timezone?: string
+  localTimeIso?: string
+  utcOffsetMinutes?: number
+  locale?: string
+  languages?: string[]
+  location?: {
+    latitude?: number
+    longitude?: number
+    accuracyMeters?: number
+    capturedAtIso?: string
+  }
+}
+
+export interface CreateSessionRequest {
+  title: string
+  sshEnvironmentId?: string
+  workDirectory?: string
+}
+
+export interface UpdateSessionRequest {
+  title?: string
+  isFavorite?: boolean
+  sshEnvironmentId?: string
+  workDirectory?: string
+}

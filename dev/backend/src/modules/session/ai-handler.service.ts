@@ -1088,7 +1088,6 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         });
       },
       executeTool: async (tool, callId) => this.executeToolAndUpdateSection(handler, tool, callId),
-      getExecutionKeys: (tool) => this.buildExecutionKeysForTool(handler, tool),
       resolveToolResult: (callId, toolResponses) =>
         this.toolMessageAssemblerService.resolveToolResult(callId, toolResponses),
     });

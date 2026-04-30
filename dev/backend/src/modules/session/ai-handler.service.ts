@@ -984,6 +984,86 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     ].join('\n');
   }
 
+  private parseToolArguments(argumentsJson: string): Record<string, unknown> | null {
+    try {
+      const parsed = JSON.parse(argumentsJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  private normalizeContextPath(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    if (trimmed === '/') {
+      return '/';
+    }
+
+    return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  }
+
+  private buildExecutionKeysForTool(handler: HandlerInstance, tool: ToolCall): string[] {
+    const toolName = tool.function.name;
+    const definition = this.toolRegistry.getDefinition(toolName);
+    const groupName = definition?.function.group || 'default';
+    const fallbackGroupKey = `group:${handler.sessionId}:${handler.contextPath}:${groupName}`;
+    const parsedArgs = this.parseToolArguments(tool.function.arguments);
+
+    // 这些工具会直接修改共享会话状态，保持串行可避免写冲突。
+    const serializedToolNames = new Set([
+      'ssh_switch',
+      'ssh_cd',
+      'context_target_update',
+      'focus_update',
+      'memory_summarize_to_section',
+    ]);
+
+    if (serializedToolNames.has(toolName)) {
+      return [fallbackGroupKey];
+    }
+
+    if (toolName === 'sub_agent') {
+      const action = typeof parsedArgs?.action === 'string' ? parsedArgs.action.trim() : '';
+      if (action === 'launch') {
+        return [`call:${tool.id}`];
+      }
+
+      const targetPath = this.normalizeContextPath(parsedArgs?.context_path) || handler.contextPath;
+      return [`ctx:${handler.sessionId}:${targetPath}`];
+    }
+
+    if (toolName.startsWith('ssh_')) {
+      const argEnvId = typeof parsedArgs?.envId === 'string'
+        ? parsedArgs.envId.trim()
+        : typeof parsedArgs?.ssh_environment_id === 'string'
+          ? parsedArgs.ssh_environment_id.trim()
+          : '';
+
+      // ssh_execute/ssh_upload_request 是执行/交互型工具，默认按 call 并行。
+      if (toolName === 'ssh_execute' || toolName === 'ssh_upload_request') {
+        return [`call:${tool.id}`];
+      }
+
+      if (argEnvId) {
+        return [`ssh-env:${argEnvId}`];
+      }
+    }
+
+    // 默认按 call 并行，避免被 group 粗粒度串行化。
+    return [`call:${tool.id}`];
+  }
+
   /**
    * 执行工具调用
    */
@@ -1008,6 +1088,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         });
       },
       executeTool: async (tool, callId) => this.executeToolAndUpdateSection(handler, tool, callId),
+      getExecutionKeys: (tool) => this.buildExecutionKeysForTool(handler, tool),
       resolveToolResult: (callId, toolResponses) =>
         this.toolMessageAssemblerService.resolveToolResult(callId, toolResponses),
     });

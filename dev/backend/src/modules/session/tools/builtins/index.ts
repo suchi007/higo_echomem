@@ -34,10 +34,6 @@ import {
 } from './ssh-manage-port-mappings.tool';
 import { subAgentDefinition, subAgentExecutor, setSubAgentServices } from './sub-agent.tool';
 import {
-  subAgentSubmitConclusionDefinition,
-  subAgentSubmitConclusionExecutor,
-} from './sub-agent-submit-conclusion.tool';
-import {
   memorySummarizeToSectionDefinition,
   memorySummarizeToSectionExecutor,
   setMemorySummarizeMessageService,
@@ -131,10 +127,6 @@ export function registerBuiltinTools(
       executor: subAgentExecutor,
     },
     {
-      definition: subAgentSubmitConclusionDefinition,
-      executor: subAgentSubmitConclusionExecutor,
-    },
-    {
       definition: memorySummarizeToSectionDefinition,
       executor: memorySummarizeToSectionExecutor,
     },
@@ -194,10 +186,6 @@ export {
   sshManagePortMappingsExecutor,
 } from './ssh-manage-port-mappings.tool';
 export { subAgentDefinition, subAgentExecutor } from './sub-agent.tool';
-export {
-  subAgentSubmitConclusionDefinition,
-  subAgentSubmitConclusionExecutor,
-} from './sub-agent-submit-conclusion.tool';
 export {
   memorySummarizeToSectionDefinition,
   memorySummarizeToSectionExecutor,

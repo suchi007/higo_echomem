@@ -29,6 +29,8 @@ interface SectionEntry {
 
 interface SubAgentConclusionPayload {
   conclusion?: unknown;
+  summary?: unknown;
+  action?: unknown;
 }
 
 export interface SectionCollectorResult {
@@ -171,7 +173,18 @@ export class SectionStreamCollector {
   getSubmittedConclusion(): string | null {
     const sorted = Array.from(this.sections.values()).sort((a, b) => a.subSeq - b.subSeq);
     for (const section of sorted) {
-      if (section.type !== 'tool' || section.toolName !== 'sub_agent_submit_conclusion') {
+      if (section.type !== 'tool') {
+        continue;
+      }
+
+      if (section.toolName !== 'sub_agent') {
+        continue;
+      }
+
+      const actionFromRsp = this.extractActionFromPayload(section.toolResponse);
+      const actionFromArgs = this.extractActionFromPayload(section.toolArgs);
+      const action = actionFromRsp || actionFromArgs;
+      if (action !== 'report') {
         continue;
       }
 
@@ -294,11 +307,28 @@ export class SectionStreamCollector {
     }
 
     const payload = parsed as SubAgentConclusionPayload;
-    if (typeof payload.conclusion !== 'string') {
+    const conclusion = typeof payload.conclusion === 'string' && payload.conclusion.trim()
+      ? payload.conclusion.trim()
+      : typeof payload.summary === 'string' && payload.summary.trim()
+        ? payload.summary.trim()
+        : '';
+
+    const normalized = conclusion;
+    return normalized || null;
+  }
+
+  private extractActionFromPayload(raw: string): string | null {
+    const parsed = this.safeParseJson(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null;
     }
 
-    const normalized = payload.conclusion.trim();
+    const payload = parsed as SubAgentConclusionPayload;
+    if (typeof payload.action !== 'string') {
+      return null;
+    }
+
+    const normalized = payload.action.trim();
     return normalized || null;
   }
 

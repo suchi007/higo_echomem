@@ -6,7 +6,6 @@ import {
   Typography,
   Button,
   Chip,
-  Grid,
   IconButton,
   Stack,
   Dialog,
@@ -515,27 +514,34 @@ function SandboxPage() {
           </Typography>
         </Box>
       ) : (
-        <Grid container spacing={2}>
+        <Box
+          sx={{
+            display: 'grid',
+            gap: 2,
+            // Use container width, not viewport breakpoints, to decide card columns.
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
+          }}
+        >
           {environments.map((env) => {
             // 优先显示健康检查状态，如果没有则显示环境状态
             const healthInfo = healthStatus[env.id]
             const displayStatus = healthInfo?.status || env.status
             const statusColor = getStatusColor(displayStatus)
             return (
-              <Grid item xs={12} sm={6} md={6} lg={4} xl={3} key={env.id}>
-                <Card
-                  elevation={0}
-                  sx={{
-                    borderRadius: 3,
-                    border: '1px solid',
-                    borderColor: 'divider',
-                    transition: 'box-shadow 0.2s',
-                    '&:hover': {
-                      boxShadow: 2,
-                    },
-                  }}
-                >
-                  <CardContent sx={{ p: 3 }}>
+              <Card
+                key={env.id}
+                elevation={0}
+                sx={{
+                  borderRadius: 3,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  transition: 'box-shadow 0.2s',
+                  '&:hover': {
+                    boxShadow: 2,
+                  },
+                }}
+              >
+                <CardContent sx={{ p: 3 }}>
                     <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
                       <Box
                         sx={{
@@ -717,12 +723,11 @@ function SandboxPage() {
                         映射管理
                       </Button>
                     </Box>
-                  </CardContent>
-                </Card>
-              </Grid>
+                </CardContent>
+              </Card>
             )
           })}
-        </Grid>
+        </Box>
       )}
 
       {/* 创建对话框 */}

@@ -12,7 +12,7 @@
  *      baseUrl: 'https://www.higo.world',
  *      session: { externalSessionKey: 'demo-key', embedSource: 'my-app' },
  *    })
- *    app.on('pre_ready', () => app.upsertSession())
+ *    app.on('ready', () => app.upsertSession())
  *
  * Common APIs:
  * - app.sendMessage(text)
@@ -23,7 +23,6 @@ export as namespace HigoEmbed
 
 export type HigoEmbedEvent =
   | 'ready'
-  | 'pre_ready'
   | 'auth-required'
   | 'session-bound'
   | 'message'
@@ -93,7 +92,7 @@ export interface HigoEmbedApp {
   registerTool(spec: SessionToolSpec, handler: SessionToolHandler): Promise<void>
   unregisterTool(name: string): Promise<void>
   setReadonly(readonly: boolean): Promise<void>
-  on(event: 'ready' | 'pre_ready' | 'auth-required', cb: (payload: unknown) => void): () => void
+  on(event: 'ready' | 'auth-required', cb: (payload: unknown) => void): () => void
   on(event: 'session-bound', cb: (payload: SessionBoundPayload) => void): () => void
   on(event: 'message', cb: (payload: MessageEventPayload) => void): () => void
   on(event: 'tool-call', cb: (payload: ToolCallPayload) => void): () => void

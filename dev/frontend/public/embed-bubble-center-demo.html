@@ -512,11 +512,6 @@
 
         app.on('ready', function (payload) {
           log('info', 'sdk event: ready', payload);
-          setStatus('iframe 已就绪，等待 pre_ready...');
-        });
-
-        app.on('pre_ready', function (payload) {
-          log('info', 'sdk event: pre_ready', payload);
           setStatus('SDK 初始化完成，正在绑定会话...');
           app.upsertSession().then(function () {
             log('info', 'upsertSession resolved');

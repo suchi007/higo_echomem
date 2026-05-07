@@ -12,6 +12,79 @@ import {
 } from './config'
 import type { ApiResponse, ErrorResponse } from './types'
 
+const VERSION_RESPONSE_HEADER = 'x-fe-version'
+const CURRENT_BUILD_VERSION = import.meta.env.VITE_APP_VERSION || 'dev'
+const VERSION_RELOAD_GUARD_KEY = 'fe:version:reload-guard'
+const VERSION_RELOAD_LOCK_KEY = 'fe:version:reload-lock'
+const VERSION_RELOAD_LOCK_TTL_MS = 10_000
+let versionRefreshTriggered = false
+
+function tryAcquireVersionReloadLock(guardValue: string): boolean {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return true
+  }
+
+  const now = Date.now()
+  const current = safeParseJson<{ owner?: string; guard?: string; expiresAt?: number }>(
+    window.localStorage.getItem(VERSION_RELOAD_LOCK_KEY),
+  )
+
+  if (
+    current
+    && typeof current.expiresAt === 'number'
+    && current.expiresAt > now
+    && current.guard === guardValue
+    && current.owner
+    && current.owner !== TAB_ID
+  ) {
+    return false
+  }
+
+  const nextLock = JSON.stringify({
+    owner: TAB_ID,
+    guard: guardValue,
+    expiresAt: now + VERSION_RELOAD_LOCK_TTL_MS,
+  })
+  window.localStorage.setItem(VERSION_RELOAD_LOCK_KEY, nextLock)
+
+  const confirmed = safeParseJson<{ owner?: string; guard?: string }>(
+    window.localStorage.getItem(VERSION_RELOAD_LOCK_KEY),
+  )
+  return confirmed?.owner === TAB_ID && confirmed?.guard === guardValue
+}
+
+function checkVersionAndReload(headers: Headers): void {
+  const serverVersion = headers.get(VERSION_RESPONSE_HEADER)?.trim()
+  if (!serverVersion || versionRefreshTriggered) {
+    return
+  }
+
+  if (serverVersion === CURRENT_BUILD_VERSION) {
+    if (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined') {
+      window.sessionStorage.removeItem(VERSION_RELOAD_GUARD_KEY)
+    }
+    return
+  }
+
+  const guardValue = `${CURRENT_BUILD_VERSION}=>${serverVersion}`
+  if (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined') {
+    const reloadedFor = window.sessionStorage.getItem(VERSION_RELOAD_GUARD_KEY)
+    if (reloadedFor === guardValue) {
+      return
+    }
+  }
+
+  if (!tryAcquireVersionReloadLock(guardValue)) {
+    return
+  }
+
+  if (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined') {
+    window.sessionStorage.setItem(VERSION_RELOAD_GUARD_KEY, guardValue)
+  }
+
+  versionRefreshTriggered = true
+  window.location.reload()
+}
 export class ApiError extends Error {
   code: number
   data?: ErrorResponse['data']

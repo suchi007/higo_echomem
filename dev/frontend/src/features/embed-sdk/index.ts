@@ -31,6 +31,32 @@ export interface HigoEmbedApp {
   destroy(): void
 }
 
+function normalizeParentOrigin(rawOrigin: string): string {
+  if (!rawOrigin || rawOrigin === 'null') {
+    return 'null'
+  }
+
+  if (rawOrigin.startsWith('file:') || rawOrigin.startsWith('content:')) {
+    return 'null'
+  }
+
+  try {
+    const origin = new URL(rawOrigin).origin
+    if (origin === 'null') {
+      return 'null'
+    }
+
+    const protocol = new URL(rawOrigin).protocol
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return 'null'
+    }
+
+    return origin
+  } catch {
+    return 'null'
+  }
+}
+
 class HigoEmbedRuntime implements HigoEmbedApp {
   private readonly client: HostSdkClient
   private readonly eventHandlers = new Map<HigoEmbedEvent, Set<(payload: unknown) => void>>()
@@ -47,10 +73,11 @@ class HigoEmbedRuntime implements HigoEmbedApp {
     }
 
     const targetOrigin = new URL(options.baseUrl).origin
+    const parentOrigin = normalizeParentOrigin(window.location.origin)
     const iframeParams = new URLSearchParams({
       externalSessionKey: options.session.externalSessionKey,
       embedSource: options.session.embedSource,
-      parentOrigin: window.location.origin,
+      parentOrigin,
     })
     this.client = new HostSdkClient({
       container,

@@ -13,6 +13,10 @@ interface PrivateRouteProps {
 export function PrivateRoute({ children }: PrivateRouteProps) {
   const { isLoggedIn, isLoading } = useAuth()
   const location = useLocation()
+  const searchParams = new URLSearchParams(location.search)
+  const isEmbeddedSessionRoute =
+    location.pathname.startsWith('/home/session')
+    && (searchParams.has('externalSessionKey') || searchParams.has('parentOrigin'))
 
   // 等待认证状态初始化
   if (isLoading) {
@@ -33,6 +37,9 @@ export function PrivateRoute({ children }: PrivateRouteProps) {
 
   // 未登录，重定向到登录页
   if (!isLoggedIn) {
+    if (isEmbeddedSessionRoute) {
+      return <>{children}</>
+    }
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 

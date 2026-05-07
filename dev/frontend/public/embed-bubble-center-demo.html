@@ -135,6 +135,100 @@
         color: var(--muted);
       }
 
+      .runtimePanel {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #ffffffd9;
+        padding: 8px;
+      }
+
+      .runtimeHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+      }
+
+      .runtimeTitle {
+        font-size: 12px;
+        color: #334155;
+        font-weight: 600;
+      }
+
+      .runtimeClear {
+        border: 1px solid #dbe5f2;
+        background: #fff;
+        color: #64748b;
+        border-radius: 999px;
+        font-size: 11px;
+        line-height: 1;
+        padding: 4px 8px;
+        cursor: pointer;
+      }
+
+      .runtimeClear:hover {
+        border-color: #94a3b8;
+        color: #334155;
+      }
+
+      .runtimeList {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 110px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .runtimeItem {
+        font-size: 11px;
+        line-height: 1.35;
+        border-radius: 6px;
+        padding: 4px 6px;
+        border: 1px solid transparent;
+        word-break: break-word;
+      }
+
+      .runtimeItem.info {
+        background: #f8fafc;
+        border-color: #e2e8f0;
+        color: #334155;
+      }
+
+      .runtimeItem.ok {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #166534;
+      }
+
+      .runtimeItem.warn {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+      }
+
+      .runtimeItem.error {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #b91c1c;
+      }
+
+      .runtimeError {
+        margin-top: 6px;
+        border: 1px solid #fecaca;
+        background: #fff1f2;
+        color: #9f1239;
+        border-radius: 8px;
+        padding: 6px;
+        font-size: 11px;
+        line-height: 1.4;
+        white-space: pre-wrap;
+        max-height: 88px;
+        overflow: auto;
+      }
+
       .embedWrap {
         flex: 1;
         min-height: 0;
@@ -205,6 +299,14 @@
             例如参数：{"text":"任务A","size":92,"color":"#0ea5e9"}<br/>
             <a href="https://www.higo.world/sdk/higo-embed.v1.0.0.min.d.ts" target="_blank" rel="noopener noreferrer">查看 SDK .d.ts（含用法注释）</a>
           </div>
+          <div class="runtimePanel">
+            <div class="runtimeHeader">
+              <div class="runtimeTitle">运行状态</div>
+              <button id="runtimeClearBtn" class="runtimeClear" type="button">清空</button>
+            </div>
+            <ul id="runtimeList" class="runtimeList"></ul>
+            <div id="runtimeError" class="runtimeError" hidden></div>
+          </div>
         </div>
         <div class="embedWrap">
           <div id="embedContainer"></div>
@@ -222,6 +324,89 @@
         var statusEl = document.getElementById('status');
         var seedBtn = document.getElementById('seedBtn');
         var clearBtn = document.getElementById('clearBtn');
+        var runtimeListEl = document.getElementById('runtimeList');
+        var runtimeErrorEl = document.getElementById('runtimeError');
+        var runtimeClearBtn = document.getElementById('runtimeClearBtn');
+
+        function toText(detail) {
+          if (detail === undefined || detail === null) {
+            return '';
+          }
+          if (typeof detail === 'string') {
+            return detail;
+          }
+          try {
+            var json = JSON.stringify(detail);
+            if (json.length > 280) {
+              return json.slice(0, 280) + '...';
+            }
+            return json;
+          } catch (_e) {
+            return String(detail);
+          }
+        }
+
+        function pushRuntime(state, level, detail) {
+          if (!runtimeListEl) {
+            return;
+          }
+
+          var row = document.createElement('li');
+          row.className = 'runtimeItem ' + (level || 'info');
+
+          var time = new Date();
+          var stamp = [
+            String(time.getHours()).padStart(2, '0'),
+            String(time.getMinutes()).padStart(2, '0'),
+            String(time.getSeconds()).padStart(2, '0')
+          ].join(':');
+
+          var text = toText(detail);
+          row.textContent = text ? ('[' + stamp + '] ' + state + ' · ' + text) : ('[' + stamp + '] ' + state);
+          runtimeListEl.prepend(row);
+
+          while (runtimeListEl.children.length > 24) {
+            runtimeListEl.removeChild(runtimeListEl.lastChild);
+          }
+        }
+
+        function showRuntimeError(source, err, extra) {
+          var message = '';
+          if (err && typeof err === 'object' && err.message) {
+            message = String(err.message);
+          } else {
+            message = String(err || 'unknown error');
+          }
+
+          var lines = [
+            '来源: ' + source,
+            '错误: ' + message,
+          ];
+          var extraText = toText(extra);
+          if (extraText) {
+            lines.push('附加: ' + extraText);
+          }
+
+          if (runtimeErrorEl) {
+            runtimeErrorEl.hidden = false;
+            runtimeErrorEl.textContent = lines.join('\n');
+          }
+
+          pushRuntime(source, 'error', message);
+        }
+
+        if (runtimeClearBtn) {
+          runtimeClearBtn.addEventListener('click', function () {
+            if (runtimeListEl) {
+              runtimeListEl.innerHTML = '';
+            }
+            if (runtimeErrorEl) {
+              runtimeErrorEl.hidden = true;
+              runtimeErrorEl.textContent = '';
+            }
+            pushRuntime('runtime', 'info', '状态面板已清空');
+          });
+        }
 
         function log(level, message, detail) {
           var ts = new Date().toISOString();
@@ -238,6 +423,10 @@
           referrer: document.referrer || '(empty)',
           userAgent: navigator.userAgent,
         });
+        pushRuntime('boot', 'info', {
+          href: window.location.href,
+          origin: window.location.origin,
+        });
 
         window.addEventListener('error', function (evt) {
           log('error', 'window error', {
@@ -247,12 +436,18 @@
             colno: evt.colno,
             error: evt.error ? String(evt.error) : undefined,
           });
+          showRuntimeError('window:error', evt.error || evt.message, {
+            filename: evt.filename,
+            lineno: evt.lineno,
+            colno: evt.colno,
+          });
         });
 
         window.addEventListener('unhandledrejection', function (evt) {
           log('error', 'unhandled promise rejection', {
             reason: evt.reason,
           });
+          showRuntimeError('window:unhandledrejection', evt.reason);
         });
 
         window.addEventListener('message', function (evt) {
@@ -270,6 +465,7 @@
         function setStatus(text) {
           statusEl.textContent = text;
           log('info', 'status update', text);
+          pushRuntime('status', 'info', text);
         }
 
         function rand(min, max) {
@@ -443,6 +639,7 @@
             createType: window.HigoEmbed ? typeof window.HigoEmbed.create : '(none)',
           });
           setStatus('SDK 加载失败，请确认 https://www.higo.world/sdk/higo-embed.v1.0.0.min.js 可访问');
+          showRuntimeError('sdk:load', 'window.HigoEmbed.create 不可用');
           return;
         }
 
@@ -488,51 +685,69 @@
             });
         }
 
-        var app = window.HigoEmbed.create({
-          container: '#embedContainer',
-          baseUrl: 'https://www.higo.world',
-          session: {
-            externalSessionKey: sessionKey,
-            embedSource: 'local-bubble-center-demo',
-            title: '气泡中心演示会话',
-            metadata: {
-              scene: 'bubble-center',
+        var app;
+        try {
+          app = window.HigoEmbed.create({
+            container: '#embedContainer',
+            baseUrl: 'https://www.higo.world',
+            session: {
+              externalSessionKey: sessionKey,
+              embedSource: 'local-bubble-center-demo',
+              title: '气泡中心演示会话',
+              metadata: {
+                scene: 'bubble-center',
+              },
             },
-          },
-          ui: {
-            locale: 'zh-CN',
-            theme: 'light',
-          },
-        });
+            ui: {
+              locale: 'zh-CN',
+              theme: 'light',
+            },
+          });
+        } catch (e) {
+          showRuntimeError('sdk:create', e);
+          setStatus('SDK 初始化失败: ' + (e && e.message ? e.message : String(e)));
+          return;
+        }
 
         log('info', 'HigoEmbed.create invoked', {
           baseUrl: 'https://www.higo.world',
           embedSource: 'local-bubble-center-demo',
         });
+        pushRuntime('sdk:create', 'ok', '实例创建完成，等待 ready');
 
         app.on('ready', function (payload) {
           log('info', 'sdk event: ready', payload);
+          pushRuntime('sdk:ready', 'ok', payload || {});
           setStatus('SDK 初始化完成，正在绑定会话...');
+          pushRuntime('session:upsert:start', 'info');
           app.upsertSession().then(function () {
             log('info', 'upsertSession resolved');
+            pushRuntime('session:upsert:ok', 'ok');
           }).catch(function (e) {
             log('error', 'upsertSession failed', e);
             setStatus('upsert 失败: ' + (e && e.message ? e.message : String(e)));
+            showRuntimeError('session:upsert', e);
           });
         });
 
         app.on('auth-required', function (payload) {
           log('warn', 'sdk event: auth-required', payload);
+          pushRuntime('sdk:auth-required', 'warn', payload || {});
           setStatus('请在右侧 iframe 内登录 www.higo.world');
         });
 
         app.on('session-bound', function (payload) {
           log('info', 'sdk event: session-bound', payload);
+          pushRuntime('session:bound', 'ok', {
+            sessionId: payload && payload.sessionId,
+            mode: payload && payload.mode,
+          });
           var prevStorageSessionKey = storageSessionKey;
           storageSessionKey = payload && payload.sessionId ? payload.sessionId : ('ext:' + sessionKey);
           migrateStoredBubbles(prevStorageSessionKey, storageSessionKey);
           restoreBubblesFromStore();
           setStatus('会话绑定成功: ' + payload.sessionId + ' (' + payload.mode + ')，正在注册工具...');
+          pushRuntime('tools:register:start', 'info');
 
           Promise.all([
             app.registerTool(
@@ -575,17 +790,23 @@
               log('info', 'tool registration completed', {
                 tools: ['bubble_center_create', 'bubble_center_clear'],
               });
+              pushRuntime('tools:register:ok', 'ok', ['bubble_center_create', 'bubble_center_clear']);
               setStatus('工具注册完成，可在会话中请求创建气泡');
               return sendIntroMessageOnce();
             })
             .catch(function (e) {
               log('error', 'tool registration failed', e);
               setStatus('工具注册失败: ' + (e && e.message ? e.message : String(e)));
+              showRuntimeError('tools:register', e);
             });
         });
 
         app.on('tool-call', function (payload) {
           log('info', 'sdk event: tool-call', payload);
+          pushRuntime('tool:call', 'info', {
+            toolName: payload && payload.toolName,
+            callId: payload && payload.callId,
+          });
           if (payload && payload.toolName) {
             setStatus('收到工具调用: ' + payload.toolName);
           }
@@ -595,6 +816,7 @@
           log('error', 'sdk event: error', payload);
           var msg = payload && payload.message ? payload.message : JSON.stringify(payload);
           setStatus('SDK 错误: ' + msg);
+          showRuntimeError('sdk:error', payload && payload.message ? payload.message : payload, payload);
         });
       })();
     </script>

@@ -468,6 +468,48 @@
           pushRuntime('status', 'info', text);
         }
 
+        function getEmbedIframe() {
+          return document.querySelector('#embedContainer iframe');
+        }
+
+        function getEmbedRedirectPath() {
+          var iframe = getEmbedIframe();
+          if (!iframe || !iframe.src) {
+            return '/home/session';
+          }
+
+          try {
+            var current = new URL(iframe.src);
+            return current.pathname + current.search + current.hash;
+          } catch (_e) {
+            return '/home/session';
+          }
+        }
+
+        function showEmbedLoginPage(loginUrl) {
+          var iframe = getEmbedIframe();
+          if (!iframe) {
+            pushRuntime('sdk:auth-required', 'warn', '未找到 iframe，无法自动跳转登录页');
+            return;
+          }
+
+          var loginPath = (typeof loginUrl === 'string' && loginUrl.trim()) ? loginUrl.trim() : '/login';
+
+          try {
+            var absolute = new URL(loginPath, 'https://www.higo.world');
+            if (!absolute.searchParams.has('redirect')) {
+              absolute.searchParams.set('redirect', getEmbedRedirectPath());
+            }
+
+            iframe.src = absolute.toString();
+            pushRuntime('embed:login-redirect', 'ok', {
+              loginUrl: absolute.toString(),
+            });
+          } catch (e) {
+            showRuntimeError('embed:login-redirect', e, { loginUrl: loginPath });
+          }
+        }
+
         function rand(min, max) {
           return Math.floor(Math.random() * (max - min + 1)) + min;
         }
@@ -734,6 +776,7 @@
           log('warn', 'sdk event: auth-required', payload);
           pushRuntime('sdk:auth-required', 'warn', payload || {});
           setStatus('请在右侧 iframe 内登录 www.higo.world');
+          showEmbedLoginPage(payload && payload.loginUrl);
         });
 
         app.on('session-bound', function (payload) {

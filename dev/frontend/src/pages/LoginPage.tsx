@@ -25,6 +25,19 @@ function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const redirectTarget = (() => {
+    const redirectFromQuery = new URLSearchParams(location.search).get('redirect')
+    if (redirectFromQuery && redirectFromQuery.startsWith('/')) {
+      return redirectFromQuery
+    }
+
+    const from = location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null
+    if (!from?.from?.pathname) {
+      return '/home'
+    }
+
+    return `${from.from.pathname}${from.from.search ?? ''}${from.from.hash ?? ''}`
+  })()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -32,7 +45,7 @@ function LoginPage() {
 
     try {
       await login({ username, password })
-      navigate('/home')
+      navigate(redirectTarget)
     } catch {
       // 错误已在 AuthContext 中处理
     }

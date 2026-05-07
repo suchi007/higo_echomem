@@ -8,6 +8,7 @@ export interface SectionStreamEventData {
   content?: string;
   toolname?: string;
   toolargs?: string;
+  tool_call_id?: string;
   argsReady?: boolean;
   toolrsp?: string;
   tool_execution_state?: 'wait' | 'running' | 'error' | 'completed';
@@ -20,6 +21,7 @@ interface SectionEntry {
   completed: boolean;
   snapshotEmitted: boolean;
   toolName?: string;
+  toolCallId?: string;
   toolArgs: string;
   toolResponse: string;
   toolExecutionState?: 'wait' | 'running' | 'error' | 'completed';
@@ -93,6 +95,7 @@ export class SectionStreamCollector {
             section_type: 'tool',
             stage: 'args_ready',
             snapshot_scope: 'section',
+            ...(section.toolCallId ? { tool_call_id: section.toolCallId } : {}),
           },
         });
         section.argsReadySnapshotEmitted = true;
@@ -228,6 +231,10 @@ export class SectionStreamCollector {
   private applyToolDelta(section: SectionEntry, eventType: SectionStreamEventType, data: SectionStreamEventData): void {
     if (typeof data.toolname === 'string' && data.toolname.trim()) {
       section.toolName = data.toolname.trim();
+    }
+
+    if (typeof data.tool_call_id === 'string' && data.tool_call_id.trim()) {
+      section.toolCallId = data.tool_call_id.trim();
     }
 
     if (typeof data.toolargs === 'string') {

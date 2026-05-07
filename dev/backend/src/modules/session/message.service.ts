@@ -1,9 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Session } from './entities/session.entity';
 import { Message } from './entities/message.entity';
 import { Section } from './entities/section.entity';
+import { AiHandlerService } from './ai-handler.service';
 
 export interface MessageResponse {
   seq: number;
@@ -34,15 +36,6 @@ export interface SectionResponse {
   viewStateEventId?: number;
   toolExecutionState?: 'wait' | 'running' | 'completed' | 'error';
   error?: string;  // 错误信息
-  memorySummaryText?: string;
-  memoryRangeFromSeq?: number;
-  memoryRangeFromSubSeq?: number;
-  memoryRangeToSeq?: number;
-  memoryRangeToSubSeq?: number;
-  memoryPrevSummarySeq?: number;
-  memoryPrevSummarySubSeq?: number;
-  memoryUpdatedAt?: string;
-  memorySource?: 'auto' | 'manual';
   // 注意：lastStreamingChunkIndex 在 API 返回时隐藏
 }
 
@@ -74,6 +67,27 @@ export interface LatestFocusSnapshot {
   seq?: number;
 }
 
+export interface SessionContextPathItem {
+  contextPath: string;
+  parentContextPath?: string;
+  latestSeq?: number;
+  latestMessageCreatedAt?: string;
+  latestStopReason?: 'stop' | 'length' | 'error';
+  latestError?: string;
+}
+
+export interface AssemblyMessage {
+  seq: number;
+  contextPath: string;
+  usermsg: string;
+  target?: string;
+  focus?: string;
+  stopReason?: 'stop' | 'length' | 'error';
+  error?: string;
+  createdAt: string;
+  sections: Section[];
+}
+
 /**
  * 计算消息状态
  * 只要存在未闭合的 section，消息就是 generating 状态
@@ -92,18 +106,23 @@ export function computeLastChunkIndex(sections: Section[]): number {
 }
 
 @Injectable()
-export class MessageService {
+export class MessageService implements OnModuleInit {
   private readonly logger = new Logger(MessageService.name);
+  private aiHandlerService?: AiHandlerService;
 
   constructor(
+    private readonly moduleRef: ModuleRef,
     @InjectRepository(Session)
     private sessionRepository: Repository<Session>,
     @InjectRepository(Message)
     private messageRepository: Repository<Message>,
     @InjectRepository(Section)
     private sectionRepository: Repository<Section>,
-    private dataSource: DataSource,
   ) {}
+
+  onModuleInit(): void {
+    this.aiHandlerService = this.moduleRef.get(AiHandlerService, { strict: false });
+  }
 
   /**
    * 获取 session 内最新的消息序号
@@ -127,6 +146,94 @@ export class MessageService {
       .getRawOne();
 
     return result?.maxSeq || 0;
+  }
+
+  async getSessionContextPathItems(sessionId: string): Promise<SessionContextPathItem[]> {
+    const rows = await this.messageRepository
+      .createQueryBuilder('message')
+      .select('message.contextPath', 'contextPath')
+      .addSelect('MAX(message.seq)', 'latestSeq')
+      .addSelect('MAX(message.createdAt)', 'latestMessageCreatedAt')
+      .addSelect((subQuery) =>
+        subQuery
+          .select('latest.stopReason')
+          .from(Message, 'latest')
+          .where('latest.sessionId = message.sessionId')
+          .andWhere('latest.contextPath = message.contextPath')
+          .orderBy('latest.seq', 'DESC')
+          .limit(1),
+      'latestStopReason')
+      .addSelect((subQuery) =>
+        subQuery
+          .select('latest.error')
+          .from(Message, 'latest')
+          .where('latest.sessionId = message.sessionId')
+          .andWhere('latest.contextPath = message.contextPath')
+          .orderBy('latest.seq', 'DESC')
+          .limit(1),
+      'latestError')
+      .where('message.sessionId = :sessionId', { sessionId })
+      .groupBy('message.contextPath')
+      .orderBy('message.contextPath', 'ASC')
+      .getRawMany<{
+        contextPath: string;
+        latestSeq: string | number | null;
+        latestMessageCreatedAt: Date | string | null;
+        latestStopReason: string | null;
+        latestError: string | null;
+      }>();
+
+    const items: SessionContextPathItem[] = rows
+      .map((row) => {
+        const contextPath = row.contextPath || '/';
+        const latestSeq = row.latestSeq == null ? undefined : Number(row.latestSeq);
+        const latestMessageCreatedAt = row.latestMessageCreatedAt
+          ? new Date(row.latestMessageCreatedAt).toISOString()
+          : undefined;
+        const stopReasonRaw = row.latestStopReason;
+        const latestStopReason: SessionContextPathItem['latestStopReason'] =
+          stopReasonRaw === 'stop' || stopReasonRaw === 'length' || stopReasonRaw === 'error'
+            ? stopReasonRaw
+            : undefined;
+        const latestError = row.latestError || undefined;
+        const parentContextPath = this.getParentContextPath(contextPath);
+        return {
+          contextPath,
+          parentContextPath,
+          latestSeq: Number.isFinite(latestSeq) ? latestSeq : undefined,
+          latestMessageCreatedAt,
+          latestStopReason,
+          latestError,
+        };
+      })
+      .filter((item, index, arr) => arr.findIndex((x) => x.contextPath === item.contextPath) === index);
+
+    if (!items.some((item) => item.contextPath === '/')) {
+      items.unshift({
+        contextPath: '/',
+        parentContextPath: undefined,
+        latestSeq: undefined,
+        latestMessageCreatedAt: undefined,
+        latestStopReason: undefined,
+        latestError: undefined,
+      });
+    }
+
+    return items.sort((a, b) => a.contextPath.localeCompare(b.contextPath));
+  }
+
+  private getParentContextPath(contextPath: string): string | undefined {
+    if (contextPath === '/') {
+      return undefined;
+    }
+
+    const lastSlashIndex = contextPath.lastIndexOf('/');
+    if (lastSlashIndex <= 0) {
+      return '/';
+    }
+
+    const parent = contextPath.slice(0, lastSlashIndex);
+    return parent || '/';
   }
 
   async getLatestTarget(
@@ -339,6 +446,8 @@ export class MessageService {
       .addOrderBy('section.subSeq', 'ASC')
       .getMany();
 
+    await this.compensateStaleRunningToolSections(sections);
+
     // 按 contextPath + parentSeq 分组，支持 context 内独享 seq。
     const sectionsByParent = new Map<string, Section[]>();
     for (const section of sections) {
@@ -366,6 +475,158 @@ export class MessageService {
   }
 
   /**
+   * 获取用于上下文组装的历史消息。
+   * 与 getMessages 不同：返回完整 Section 实体（含 memory_* 字段），避免 DTO 裁剪。
+   */
+  async getMessagesForContextAssembly(
+    sessionId: string,
+    afterSeq?: number | 'before_head',
+    contextPath: string = '/',
+    beforeSeq?: number | 'after_tail',
+    limit: number = 20,
+  ): Promise<{ messages: AssemblyMessage[]; latestSeq: number; latestContextSeq: number; hasMore: boolean }> {
+    const contextCondition = this.parseContextPath(contextPath);
+
+    let effectiveAfterSeq: number | undefined;
+    if (afterSeq === 'before_head') {
+      effectiveAfterSeq = 0;
+    } else {
+      effectiveAfterSeq = afterSeq;
+    }
+
+    let effectiveBeforeSeq: number | undefined;
+    if (beforeSeq === 'after_tail') {
+      effectiveBeforeSeq = undefined;
+    } else {
+      effectiveBeforeSeq = beforeSeq;
+    }
+
+    let messages: Message[];
+    let hasMore: boolean;
+    const useAfterSeq = effectiveAfterSeq !== undefined;
+
+    if (useAfterSeq) {
+      const query = this.messageRepository
+        .createQueryBuilder('message')
+        .where('message.sessionId = :sessionId', { sessionId })
+        .andWhere(contextCondition.condition, contextCondition.params)
+        .andWhere('message.seq >= :afterSeq', { afterSeq: effectiveAfterSeq })
+        .orderBy('message.seq', 'ASC')
+        .take(limit + 1);
+
+      messages = await query.getMany();
+      hasMore = messages.length > limit;
+      messages = messages.slice(0, limit);
+    } else {
+      const query = this.messageRepository
+        .createQueryBuilder('message')
+        .where('message.sessionId = :sessionId', { sessionId })
+        .andWhere(contextCondition.condition, contextCondition.params);
+
+      if (effectiveBeforeSeq !== undefined) {
+        query.andWhere('message.seq < :beforeSeq', { beforeSeq: effectiveBeforeSeq });
+      }
+
+      query.orderBy('message.seq', 'DESC')
+        .take(limit + 1);
+
+      messages = await query.getMany();
+      hasMore = messages.length > limit;
+      messages = messages.slice(0, limit).reverse();
+    }
+
+    if (messages.length === 0) {
+      const latestSeq = await this.getLatestSeq(sessionId);
+      const latestContextSeq = contextPath.includes('*')
+        ? latestSeq
+        : await this.getLatestSeqByContext(sessionId, contextPath);
+      return { messages: [], latestSeq, latestContextSeq, hasMore: false };
+    }
+
+    const seqs = messages.map((m) => m.seq);
+    const contextPaths = [...new Set(messages.map((m) => m.contextPath))];
+    const sections = await this.sectionRepository
+      .createQueryBuilder('section')
+      .where('section.sessionId = :sessionId', { sessionId })
+      .andWhere('section.parentSeq IN (:...seqs)', { seqs })
+      .andWhere('section.contextPath IN (:...contextPaths)', { contextPaths })
+      .orderBy('section.parentSeq', 'ASC')
+      .addOrderBy('section.subSeq', 'ASC')
+      .getMany();
+
+    await this.compensateStaleRunningToolSections(sections);
+
+    const sectionsByParent = new Map<string, Section[]>();
+    for (const section of sections) {
+      const key = `${section.contextPath}:${section.parentSeq}`;
+      if (!sectionsByParent.has(key)) {
+        sectionsByParent.set(key, []);
+      }
+      sectionsByParent.get(key)!.push(section);
+    }
+
+    const assemblyMessages: AssemblyMessage[] = messages.map((msg) => {
+      const key = `${msg.contextPath}:${msg.seq}`;
+      return {
+        seq: msg.seq,
+        contextPath: msg.contextPath,
+        usermsg: msg.usermsg,
+        target: msg.target || undefined,
+        focus: msg.focus || undefined,
+        stopReason: msg.stopReason as 'stop' | 'length' | 'error' | undefined,
+        error: msg.error,
+        createdAt: msg.createdAt.toISOString(),
+        sections: sectionsByParent.get(key) || [],
+      };
+    });
+
+    const latestSeq = await this.getLatestSeq(sessionId);
+    const latestContextSeq = contextPath.includes('*')
+      ? latestSeq
+      : await this.getLatestSeqByContext(sessionId, contextPath);
+
+    return { messages: assemblyMessages, latestSeq, latestContextSeq, hasMore };
+  }
+
+  private async compensateStaleRunningToolSections(sections: Section[]): Promise<void> {
+    if (!this.aiHandlerService) {
+      return;
+    }
+
+    const staleSections = sections.filter((section) => {
+      if (section.type !== 'tool' || section.toolExecutionState !== 'running') {
+        return false;
+      }
+
+      return !this.aiHandlerService!.hasHandler(section.sessionId, section.contextPath, section.parentSeq);
+    });
+
+    if (staleSections.length === 0) {
+      return;
+    }
+
+    const staleMessage = 'Tool execution was interrupted because the backend restarted unexpectedly.';
+
+    await Promise.all(staleSections.map(async (section) => {
+      await this.updateSectionContent(section.sessionId, section.parentSeq, section.contextPath, section.subSeq, {
+        toolExecutionState: 'error',
+        error: section.error || staleMessage,
+        completed: true,
+      });
+
+      section.toolExecutionState = 'error';
+      section.completed = true;
+      if (!section.error) {
+        section.error = staleMessage;
+      }
+    }));
+
+    this.logger.warn(
+      `[getMessages] Compensated ${staleSections.length} stale running tool sections after handler loss`,
+    );
+  }
+
+  /**
    * 创建对话轮次（用户消息 + 助手响应占位）
    */
   async createMessage(
@@ -374,44 +635,59 @@ export class MessageService {
     contextPath: string = '/',
     images?: string[],
   ): Promise<Message> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+    const maxAttempts = 5;
 
-    try {
+    // 无显式事务：避免 SQLite 在并发下出现 transaction within transaction。
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       // 获取当前 context_path 下最大序号（context 内独享偏序）
-      const maxSeq = await queryRunner.manager
-        .createQueryBuilder(Message, 'message')
+      const maxSeqRaw = await this.messageRepository
+        .createQueryBuilder('message')
         .select('MAX(message.seq)', 'maxSeq')
         .where('message.sessionId = :sessionId', { sessionId })
         .andWhere('message.contextPath = :contextPath', { contextPath })
-        .getRawOne();
+        .getRawOne<{ maxSeq?: number | string | null }>();
 
-      const nextSeq = (maxSeq?.maxSeq || 0) + 1;
+      const nextSeq = Number(maxSeqRaw?.maxSeq ?? 0) + 1;
 
       // 用户消息内容（可能包含图片）
       const usermsgContent = images && images.length > 0
         ? JSON.stringify({ content: usermsg, images })
         : usermsg;
 
-      // 创建消息记录（不再包含 status 字段）
-      const message = queryRunner.manager.create(Message, {
-        seq: nextSeq,
-        sessionId,
-        contextPath,
-        usermsg: usermsgContent,
-      });
-      await queryRunner.manager.save(message);
-
-      await queryRunner.commitTransaction();
-
-      return message;
-    } catch (error) {
-      await queryRunner.rollbackTransaction();
-      throw error;
-    } finally {
-      await queryRunner.release();
+      try {
+        const message = this.messageRepository.create({
+          seq: nextSeq,
+          sessionId,
+          contextPath,
+          usermsg: usermsgContent,
+        });
+        return await this.messageRepository.save(message);
+      } catch (error) {
+        if (attempt < maxAttempts && this.isMessageSeqConflictError(error)) {
+          this.logger.warn(
+            `[createMessage] Sequence conflict for ${sessionId}:${contextPath} at seq=${nextSeq}, retry ${attempt}/${maxAttempts}`,
+          );
+          continue;
+        }
+        throw error;
+      }
     }
+
+    throw new Error('Failed to create message after retrying sequence allocation');
+  }
+
+  private isMessageSeqConflictError(error: unknown): boolean {
+    const err = error as { code?: string; message?: string } | undefined;
+    const code = (err?.code || '').toUpperCase();
+    const message = (err?.message || '').toLowerCase();
+
+    if (code === 'SQLITE_CONSTRAINT' || code === 'ER_DUP_ENTRY') {
+      return true;
+    }
+
+    return message.includes('unique constraint failed')
+      || message.includes('duplicate entry')
+      || message.includes('primary');
   }
 
   /**
@@ -686,15 +962,6 @@ export class MessageService {
       viewStateEventId: section.type === 'tool' ? section.viewStateEventId ?? undefined : undefined,
       toolExecutionState: section.type === 'tool' ? section.toolExecutionState || undefined : undefined,
       error: section.type === 'tool' ? section.error || undefined : undefined,
-      memorySummaryText: section.memorySummaryText || undefined,
-      memoryRangeFromSeq: section.memoryRangeFromSeq ?? undefined,
-      memoryRangeFromSubSeq: section.memoryRangeFromSubSeq ?? undefined,
-      memoryRangeToSeq: section.memoryRangeToSeq ?? undefined,
-      memoryRangeToSubSeq: section.memoryRangeToSubSeq ?? undefined,
-      memoryPrevSummarySeq: section.memoryPrevSummarySeq ?? undefined,
-      memoryPrevSummarySubSeq: section.memoryPrevSummarySubSeq ?? undefined,
-      memoryUpdatedAt: section.memoryUpdatedAt?.toISOString(),
-      memorySource: section.memorySource ?? undefined,
     };
   }
 
@@ -900,6 +1167,7 @@ export class MessageService {
       .createQueryBuilder()
       .update(Section)
       .set({
+        toolExecutionState: 'error',
         completed,
         error: errorMessage,
         lastChunkIndex,
@@ -908,6 +1176,31 @@ export class MessageService {
       .andWhere('parent_seq = :parentSeq', { parentSeq })
       .andWhere('context_path = :contextPath', { contextPath })
       .andWhere('sub_seq = :subSeq', { subSeq })
+      .execute();
+  }
+
+  async markActiveToolSectionsStoppedAsError(
+    sessionId: string,
+    parentSeq: number,
+    contextPath: string,
+    errorMessage: string,
+  ): Promise<void> {
+    await this.sectionRepository
+      .createQueryBuilder()
+      .update(Section)
+      .set({
+        toolExecutionState: 'error',
+        error: errorMessage,
+        completed: true,
+      })
+      .where('session_id = :sessionId', { sessionId })
+      .andWhere('parent_seq = :parentSeq', { parentSeq })
+      .andWhere('context_path = :contextPath', { contextPath })
+      .andWhere("type = 'tool'")
+      .andWhere('(completed = :completed OR tool_execution_state IN (:...states))', {
+        completed: false,
+        states: ['wait', 'running'],
+      })
       .execute();
   }
 }

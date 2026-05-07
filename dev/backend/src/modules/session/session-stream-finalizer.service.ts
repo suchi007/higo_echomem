@@ -22,6 +22,7 @@ interface StreamFinalizerHandler {
 @Injectable()
 export class SessionStreamFinalizerService {
   private readonly logger = new Logger(SessionStreamFinalizerService.name);
+  private readonly maxChunkHistorySize = 3000;
 
   constructor(private readonly messageService: MessageService) {}
 
@@ -90,6 +91,9 @@ export class SessionStreamFinalizerService {
     };
     handler.subscribers.forEach((cb) => cb(errorChunk));
     handler.chunkHistory.push(errorChunk);
+    if (handler.chunkHistory.length > this.maxChunkHistorySize) {
+      handler.chunkHistory.splice(0, handler.chunkHistory.length - this.maxChunkHistorySize);
+    }
   }
 
   async finalizeDone(
@@ -109,6 +113,9 @@ export class SessionStreamFinalizerService {
     };
     handler.subscribers.forEach((cb) => cb(doneChunk));
     handler.chunkHistory.push(doneChunk);
+    if (handler.chunkHistory.length > this.maxChunkHistorySize) {
+      handler.chunkHistory.splice(0, handler.chunkHistory.length - this.maxChunkHistorySize);
+    }
 
     handler.completed = true;
     setTimeout(scheduleCleanup, 5000);

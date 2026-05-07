@@ -1,4 +1,6 @@
 export { ToolContextStoreService } from './tool-context-store.service';
+export { EmbeddedSessionToolExecutorService } from './embedded-session-tool-executor.service';
+export { EmbeddedToolInvocationHubService } from './embedded-tool-invocation-hub.service';
 export { ToolExecutionCoordinatorService } from './tool-execution-coordinator.service';
 export { ToolExecutionRuntimeService } from './tool-execution-runtime.service';
 export { ToolExecutionSessionStateService } from './tool-execution-session-state.service';

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build:sdk": "vite build --config vite.sdk.config.ts",
+    "build": "npm run build:sdk && tsc && vite build",
     "preview": "vite preview --port ${FRONTEND_PORT:-31010} --host",
     "start": "npm run build && npm run preview"
   },

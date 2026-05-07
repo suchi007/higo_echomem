@@ -12,6 +12,7 @@ import {
   Divider,
   IconButton,
   Badge,
+  Chip,
   Tooltip,
   keyframes,
   CircularProgress,
@@ -481,11 +482,40 @@ function LeftSidebarComponent({
                 }}
               >
                 <ListItemText
-                  primary={session.title}
+                  primary={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                      <Box
+                        component="span"
+                        sx={{
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {session.title}
+                      </Box>
+                      {session.sessionType === 'embedded' ? (
+                        <Chip
+                          label="嵌入式"
+                          size="small"
+                          sx={{
+                            height: 20,
+                            borderRadius: 1,
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            color: '#4D2F7A',
+                            backgroundColor: 'rgba(103, 80, 164, 0.14)',
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : null}
+                    </Box>
+                  }
                   secondary={formatTime(session.updatedAt)}
                   primaryTypographyProps={{
                     fontSize: '0.875rem',
-                    noWrap: true,
+                    noWrap: false,
                   }}
                   secondaryTypographyProps={{
                     fontSize: '0.75rem',

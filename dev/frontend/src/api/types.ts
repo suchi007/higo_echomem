@@ -13,6 +13,10 @@ export interface Session {
   isFavorite: boolean
   sshEnvironmentId?: string
   workDirectory?: string
+  sessionType?: 'normal' | 'embedded'
+  embedSource?: string
+  externalSessionKey?: string
+  readonlyInMain?: boolean
 }
 
 // ==================== 消息 (Message) ====================
@@ -24,12 +28,14 @@ export interface Section {
   reasoning?: string
   content?: string
   toolname?: string
+  toolCallId?: string
   toolargs?: string  // JSON 字符串
   argsReady?: boolean
   toolrsp?: string   // JSON 字符串
   viewState?: string // JSON 字符串
   viewStateEventId?: number
   toolExecutionState?: 'wait' | 'running' | 'completed' | 'error'
+  error?: string
 }
 
 export interface Message {
@@ -242,7 +248,6 @@ export interface SendMessageRequest {
   beforeSeq?: number | 'after_tail'
   /** 返回消息数量限制，默认 20 */
   limit?: number
-  contextPath: string
   /** 客户端环境上下文，仅用于模型推理增强，不参与消息展示 */
   clientContext?: ClientContext
 }
@@ -265,6 +270,48 @@ export interface CreateSessionRequest {
   title: string
   sshEnvironmentId?: string
   workDirectory?: string
+}
+
+export interface UpsertEmbeddedSessionRequest {
+  externalSessionKey: string
+  embedSource: string
+  title?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface UpsertEmbeddedSessionResponse extends Session {
+  mode: 'existing' | 'created'
+}
+
+export interface RegisterEmbeddedSessionToolRequest {
+  name: string
+  description: string
+  inputSchema?: Record<string, unknown>
+}
+
+export interface ReportEmbeddedToolResultRequest {
+  callId: string
+  ok: boolean
+  result?: unknown
+  error?: {
+    message?: string
+  }
+  errorMessage?: string
+}
+
+export interface SessionContextPathItem {
+  contextPath: string
+  parentContextPath?: string
+  latestSeq?: number
+  latestMessageCreatedAt?: string
+  latestStopReason?: 'stop' | 'length' | 'error'
+  latestError?: string
+  hasRunningHandler?: boolean
+}
+
+export interface SessionContextPathsResponse {
+  items: SessionContextPathItem[]
+  defaultContextPath: string
 }
 
 export interface UpdateSessionRequest {

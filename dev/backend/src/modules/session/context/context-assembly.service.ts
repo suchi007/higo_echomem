@@ -75,7 +75,7 @@ export class ContextAssemblyService {
     images?: string[],
     clientContext?: ClientContextPayload,
   ): Promise<any[]> {
-    const { messages } = await this.messageService.getMessages(
+    const { messages } = await this.messageService.getMessagesForContextAssembly(
       sessionId,
       undefined,
       contextPath,

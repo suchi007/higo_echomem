@@ -18,6 +18,7 @@ interface TitleHolder {
 @Injectable()
 export class SessionTitleService {
   private readonly logger = new Logger(SessionTitleService.name);
+  private readonly maxChunkHistorySize = 3000;
 
   constructor(
     private readonly aiService: AiService,
@@ -52,6 +53,9 @@ export class SessionTitleService {
         };
         handler.subscribers.forEach((cb) => cb(titleEvent));
         handler.chunkHistory.push(titleEvent);
+        if (handler.chunkHistory.length > this.maxChunkHistorySize) {
+          handler.chunkHistory.splice(0, handler.chunkHistory.length - this.maxChunkHistorySize);
+        }
         handler.buffer.chunkIndex++;
 
         return this.saveTitleToSession(sessionId, title);

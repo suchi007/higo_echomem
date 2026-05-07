@@ -43,6 +43,7 @@ interface UseSessionStreamSectionsParams {
   isTerminalInteractiveTool: (toolName?: string) => boolean
   scheduleInteractiveToolConfirmation: (seq: number, subSeq: number, toolName: string) => void
   updateInteractiveToolNameIfMatched: (seq: number, subSeq: number, toolName?: string) => void
+  shouldIgnoreToolRunning?: (seq: number, subSeq: number) => boolean
   onToolRunning?: (seq: number, subSeq: number) => void
   closeToolStream: (seq: number, subSeq: number) => void
   clearInteractiveToolIfMatched: (seq: number, subSeq: number) => void
@@ -102,6 +103,7 @@ export function useSessionStreamSections({
   isTerminalInteractiveTool,
   scheduleInteractiveToolConfirmation,
   updateInteractiveToolNameIfMatched,
+  shouldIgnoreToolRunning,
   onToolRunning,
   closeToolStream,
   clearInteractiveToolIfMatched,
@@ -224,6 +226,14 @@ export function useSessionStreamSections({
 
   const handleCreateEvent = useCallback(
     (targetSeq: number, event: CreateEvent) => {
+      if (
+        event.type === 'tool'
+        && event.tool_execution_state === 'running'
+        && shouldIgnoreToolRunning?.(targetSeq, event.subSeq)
+      ) {
+        return
+      }
+
       let detectedFocus: MessageFocus | undefined
 
       flushSync(() => {
@@ -359,6 +369,7 @@ export function useSessionStreamSections({
       setMessages,
       toolNameBySubSeqRef,
       updateInteractiveToolNameIfMatched,
+      shouldIgnoreToolRunning,
     ],
   )
 
@@ -390,8 +401,11 @@ export function useSessionStreamSections({
 
   const handleUpdateEvent = useCallback(
     (targetSeq: number, event: UpdateEvent) => {
+      if (event.tool_execution_state === 'running' && shouldIgnoreToolRunning?.(targetSeq, event.subSeq)) {
+        return
+      }
+
       if (event.tool_execution_state === 'running') {
-        onToolRunning?.(targetSeq, event.subSeq)
         const toolName = toolNameBySubSeqRef.current.get(event.subSeq)
         if (isTerminalInteractiveTool(toolName)) {
           scheduleInteractiveToolConfirmation(targetSeq, event.subSeq, toolName || '')
@@ -538,6 +552,7 @@ export function useSessionStreamSections({
       scheduleInteractiveToolConfirmation,
       sectionsMapRef,
       setMessages,
+      shouldIgnoreToolRunning,
       toolNameBySubSeqRef,
     ],
   )

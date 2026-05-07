@@ -363,9 +363,12 @@ export class SSHConnection extends EventEmitter {
       let streamRef: ClientChannel | null = null;
       let abortHandler: (() => void) | null = null;
       let timeoutId: NodeJS.Timeout | null = null;
+      let exitGraceTimeoutId: NodeJS.Timeout | null = null;
       let stdout = '';
       let stderr = '';
       let isCompleted = false;
+      let exitCode = 0;
+      let hasExitCode = false;
       let completionResult: { stdout: string; stderr: string; code: number } | null = null;
       let completionError: Error | null = null;
       let completionResolve: ((value: { stdout: string; stderr: string; code: number }) => void) | null = null;
@@ -389,6 +392,10 @@ export class SSHConnection extends EventEmitter {
             clearTimeout(timeoutId);
             timeoutId = null;
           }
+          if (exitGraceTimeoutId) {
+            clearTimeout(exitGraceTimeoutId);
+            exitGraceTimeoutId = null;
+          }
           if (signal && abortHandler) {
             signal.removeEventListener('abort', abortHandler);
           }
@@ -405,12 +412,33 @@ export class SSHConnection extends EventEmitter {
             clearTimeout(timeoutId);
             timeoutId = null;
           }
+          if (exitGraceTimeoutId) {
+            clearTimeout(exitGraceTimeoutId);
+            exitGraceTimeoutId = null;
+          }
           if (signal && abortHandler) {
             signal.removeEventListener('abort', abortHandler);
           }
           if (completionResolve) {
             completionResolve(result);
           }
+        };
+
+        const scheduleFinalizeAfterExit = () => {
+          if (isCompleted || exitGraceTimeoutId) {
+            return;
+          }
+
+          // 对于 PTY 会话，部分服务端会先发 exit/end/eof，close 可能延后甚至不来。
+          // 远端进程退出后给一个极短缓冲窗口，让尾部输出先冲刷，再结束本地等待。
+          exitGraceTimeoutId = setTimeout(() => {
+            exitGraceTimeoutId = null;
+            finalizeWithResult({
+              stdout,
+              stderr,
+              code: hasExitCode ? exitCode : 0,
+            });
+          }, 50);
         };
 
         timeoutId = setTimeout(() => {
@@ -471,7 +499,25 @@ export class SSHConnection extends EventEmitter {
         }
 
         stream.on('close', (code: number) => {
+          exitCode = typeof code === 'number' ? code : exitCode;
+          hasExitCode = typeof code === 'number' ? true : hasExitCode;
           finalizeWithResult({ stdout, stderr, code });
+        });
+
+        stream.on('exit', (code?: number) => {
+          if (typeof code === 'number') {
+            exitCode = code;
+            hasExitCode = true;
+          }
+          scheduleFinalizeAfterExit();
+        });
+
+        stream.on('end', () => {
+          scheduleFinalizeAfterExit();
+        });
+
+        stream.on('eof', () => {
+          scheduleFinalizeAfterExit();
         });
 
         stream.on('data', (data: Buffer) => {

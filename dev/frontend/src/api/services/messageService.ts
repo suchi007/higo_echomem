@@ -11,6 +11,10 @@ import type {
   SendMessageRequest,
 } from '../types'
 
+function encodeContextPath(contextPath: string): string {
+  return encodeURIComponent(contextPath || '/')
+}
+
 /**
  * 获取/发送消息
  * - 仅获取历史：不提供 content
@@ -23,9 +27,13 @@ import type {
  */
 export function getOrSendMessages(
   sessionId: string,
+  contextPath: string,
   data: SendMessageRequest
 ): Promise<MessagesResponse> {
-  return post<MessagesResponse>(`/sessions/${sessionId}/messages`, data)
+  return post<MessagesResponse>(
+    `/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/messages`,
+    data,
+  )
 }
 
 /**
@@ -36,12 +44,12 @@ export function getOrSendMessages(
  */
 export function getLatestMessages(
   sessionId: string,
+  contextPath: string = '/',
   limit: number = 20
 ): Promise<MessagesResponse> {
-  return post<MessagesResponse>(`/sessions/${sessionId}/messages`, {
+  return post<MessagesResponse>(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/messages`, {
     beforeSeq: 'after_tail',
     limit,
-    contextPath: '/',
   })
 }
 
@@ -54,13 +62,13 @@ export function getLatestMessages(
  */
 export function getOlderMessages(
   sessionId: string,
+  contextPath: string,
   beforeSeq: number,
   limit: number = 20
 ): Promise<MessagesResponse> {
-  return post<MessagesResponse>(`/sessions/${sessionId}/messages`, {
+  return post<MessagesResponse>(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/messages`, {
     beforeSeq,
     limit,
-    contextPath: '/',
   })
 }
 
@@ -73,13 +81,13 @@ export function getOlderMessages(
  */
 export function getNewerMessages(
   sessionId: string,
+  contextPath: string,
   afterSeq: number,
   limit: number = 20
 ): Promise<MessagesResponse> {
-  return post<MessagesResponse>(`/sessions/${sessionId}/messages`, {
+  return post<MessagesResponse>(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/messages`, {
     afterSeq,
     limit,
-    contextPath: '/',
   })
 }
 
@@ -93,6 +101,7 @@ export interface CreateEvent {
   reasoning?: string
   content?: string
   toolname?: string
+  tool_call_id?: string
   toolargs?: string
   argsReady?: boolean
   tool_execution_state?: 'wait' | 'running' | 'error' | 'completed'
@@ -111,6 +120,7 @@ export interface UpdateEvent {
   completed?: boolean
   toolargs?: string
   argsReady?: boolean
+  tool_call_id?: string
   toolrsp?: string
   tool_execution_state?: 'wait' | 'running' | 'error' | 'completed'
   error?: string
@@ -168,6 +178,15 @@ export interface ToolStreamStateEvent {
   }
 }
 
+export interface ToolStreamInvokeEvent {
+  event_index: number
+  sub_seq: number
+  call_id: string
+  tool_name: string
+  args: unknown
+  meta?: Record<string, unknown>
+}
+
 export interface ToolStreamControlEvent {
   event_index: number
   sub_seq: number
@@ -193,10 +212,12 @@ export interface ToolStreamingOptions {
   onStart?: (event: ToolStreamStartEvent) => void
   onUpdate?: (event: ToolStreamUpdateEvent) => void
   onAppend?: (event: ToolStreamAppendEvent) => void
+  onInvoke?: (event: ToolStreamInvokeEvent) => void
   onState?: (event: ToolStreamStateEvent) => void
   onControl?: (event: ToolStreamControlEvent) => void
   onDone?: (event?: ToolStreamDoneEvent) => void
   onError?: (error: Error | ToolStreamErrorEvent) => void
+  shouldContinue?: () => boolean
 }
 
 /**
@@ -261,9 +282,8 @@ export function streamMessages(
   options: StreamingOptions
 ): () => void {
   return requestSSE(
-    `/sessions/${sessionId}/streaming`,
+    `/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/streaming`,
     {
-      context_path: contextPath,
       seq,
     },
     {
@@ -318,8 +338,7 @@ export function stopStreaming(
   contextPath: string,
   seq: number
 ): Promise<{ code: number; data?: { success: boolean; message?: string } }> {
-  return post(`/sessions/${sessionId}/stop-streaming`, {
-    context_path: contextPath,
+  return post(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/stop-streaming`, {
     seq,
   })
 }
@@ -342,8 +361,7 @@ export function sendInteractiveInput(
   subSeq: number,
   input: unknown
 ): Promise<{ success?: boolean; accepted?: boolean }> {
-  return post(`/sessions/${sessionId}/interactive/input`, {
-    contextPath,
+  return post(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/interactive/input`, {
     seq,
     subSeq,
     input,
@@ -357,8 +375,7 @@ export function sendToolInput(
   subSeq: number,
   input: unknown
 ): Promise<{ accepted: boolean }> {
-  return post(`/sessions/${sessionId}/tool-input`, {
-    contextPath,
+  return post(`/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/tool-input`, {
     seq,
     subSeq,
     input,
@@ -374,9 +391,8 @@ export function streamTool(
   options: ToolStreamingOptions,
 ): () => void {
   return requestSSE(
-    `/sessions/${sessionId}/tool-streaming`,
+    `/sessions/${sessionId}/context-paths/${encodeContextPath(contextPath)}/tool-streaming`,
     {
-      context_path: contextPath,
       seq,
       sub_seq: subSeq,
     },
@@ -401,6 +417,11 @@ export function streamTool(
           return
         }
 
+        if (eventType === 'invoke' && options.onInvoke) {
+          options.onInvoke(event as unknown as ToolStreamInvokeEvent)
+          return
+        }
+
         if (eventType === 'state' && options.onState) {
           options.onState(event as unknown as ToolStreamStateEvent)
           return
@@ -422,6 +443,7 @@ export function streamTool(
       },
       onError: (error) => options.onError?.(error),
       onDone: () => options.onDone?.(),
+      shouldContinue: options.shouldContinue,
       maxRetries: 4,
       retryBaseDelayMs: 600,
       retryMaxDelayMs: 6000,

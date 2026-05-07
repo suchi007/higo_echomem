@@ -26,6 +26,7 @@ const MessageRow = memo(function MessageRow({
   foldSignal,
   renderMarkdown,
   onContinueMessage,
+  continueDisabled,
 }: {
   message: DisplayMessage
   isLastMessage: boolean
@@ -33,6 +34,7 @@ const MessageRow = memo(function MessageRow({
   foldSignal: number
   renderMarkdown: boolean
   onContinueMessage: (prompt: string) => void
+  continueDisabled: boolean
 }) {
   const [showErrorDetails, setShowErrorDetails] = useState(false)
   const isLostMessage = message.isStreaming && !isLastMessage
@@ -100,6 +102,7 @@ const MessageRow = memo(function MessageRow({
               <Button
                 size="small"
                 variant="contained"
+                disabled={continueDisabled}
                 onClick={() => {
                   onContinueMessage(continuePrompt)
                 }}
@@ -189,6 +192,7 @@ const MessageRow = memo(function MessageRow({
     && prev.foldSignal === next.foldSignal
     && prev.renderMarkdown === next.renderMarkdown
     && prev.onContinueMessage === next.onContinueMessage
+    && prev.continueDisabled === next.continueDisabled
 })
 
 interface PaginationStateView {
@@ -209,6 +213,7 @@ interface SessionMessageListProps {
   showScrollButton: boolean
   onScrollToBottomClick: () => void
   onContinueMessage: (prompt: string) => void
+  continueDisabled?: boolean
   messagesContainerRef: React.RefObject<HTMLDivElement | null>
   messagesEndRef: React.RefObject<HTMLDivElement | null>
 }
@@ -225,6 +230,7 @@ export function SessionMessageList({
   showScrollButton,
   onScrollToBottomClick,
   onContinueMessage,
+  continueDisabled = false,
   messagesContainerRef,
   messagesEndRef,
 }: SessionMessageListProps) {
@@ -310,6 +316,7 @@ export function SessionMessageList({
               foldSignal={foldSignals.get(message.id) || 0}
               renderMarkdown={renderMarkdown}
               onContinueMessage={onContinueMessage}
+              continueDisabled={continueDisabled}
             />
           )
         })}

@@ -6,6 +6,7 @@ import { SessionMessageContextService } from './context';
 describe('AiHandlerService context assembly', () => {
   const createService = (overrides?: {
     getMessages?: jest.Mock;
+    getMessagesForContextAssembly?: jest.Mock;
     getSessionOwnerId?: jest.Mock;
     getLatestTargetSnapshot?: jest.Mock;
     getSystemMessage?: jest.Mock;
@@ -14,8 +15,12 @@ describe('AiHandlerService context assembly', () => {
     getModelWindow?: jest.Mock;
     trimContextPromptForBudget?: jest.Mock;
   }): AiHandlerService => {
+    const getMessages = overrides?.getMessages || jest.fn().mockResolvedValue({ messages: [] });
     const messageService: any = {
-      getMessages: overrides?.getMessages || jest.fn().mockResolvedValue({ messages: [] }),
+      getMessages,
+      getMessagesForContextAssembly:
+        overrides?.getMessagesForContextAssembly
+        || getMessages,
       getSessionOwnerId: overrides?.getSessionOwnerId || jest.fn().mockResolvedValue('u1'),
       getLatestTargetSnapshot: overrides?.getLatestTargetSnapshot || jest.fn().mockResolvedValue({}),
     };
@@ -54,6 +59,7 @@ describe('AiHandlerService context assembly', () => {
       messageService,
       {} as any,
       {} as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
       { getNames: jest.fn(() => []) } as any,
       {} as any,
       {} as any,
@@ -61,6 +67,8 @@ describe('AiHandlerService context assembly', () => {
       { settle: jest.fn() } as any,
       { appendToolResultsToMessages: jest.fn(), resolveToolResult: jest.fn() } as any,
       { executeTools: jest.fn() } as any,
+      { publish: jest.fn(), subscribe: jest.fn(() => jest.fn()) } as any,
+      { createExecutor: jest.fn() } as any,
       { execute: jest.fn() } as any,
       toolPolicyService,
       { beginExecution: jest.fn(), bindController: jest.fn(), finalizeExecution: jest.fn() } as any,
@@ -585,5 +593,68 @@ describe('AiHandlerService context assembly', () => {
     expect(joined).toContain('当前目标：完成发布流程');
     expect(joined).not.toContain('目标设置点：');
     expect(joined).not.toContain('若当前目标已过期或偏离最新诉求，调用 context_target_update 更新。');
+  });
+
+  it('uses internal assembly message chain so memory summary fields are not lost by API DTO mapping', async () => {
+    const getMessages = jest.fn().mockResolvedValue({
+      messages: [
+        {
+          seq: 41,
+          usermsg: 'history without summary',
+          sections: [{ subSeq: 1, type: 'content', content: 'raw from public dto path' }],
+        },
+        {
+          seq: 42,
+          usermsg: 'current round',
+          sections: [],
+        },
+      ],
+    });
+
+    const getMessagesForContextAssembly = jest.fn().mockResolvedValue({
+      messages: [
+        {
+          seq: 41,
+          usermsg: 'history with summary',
+          sections: [
+            {
+              subSeq: 1,
+              type: 'content',
+              content: 'raw covered by summary',
+              memorySummaryText: 'summary from internal chain',
+              memoryRangeFromSeq: 1,
+              memoryRangeFromSubSeq: 1,
+              memoryRangeToSeq: 41,
+              memoryRangeToSubSeq: 1,
+            },
+          ],
+        },
+        {
+          seq: 42,
+          usermsg: 'current round',
+          sections: [],
+        },
+      ],
+    });
+
+    const service = createService({
+      getMessages,
+      getMessagesForContextAssembly,
+    });
+
+    const messages = await (service as any).buildMessages(
+      's1',
+      '/',
+      42,
+      'current input',
+      [],
+      undefined,
+    );
+
+    const joined = JSON.stringify(messages);
+    expect(getMessagesForContextAssembly).toHaveBeenCalled();
+    expect(getMessages).not.toHaveBeenCalled();
+    expect(joined).toContain('summary from internal chain');
+    expect(joined).not.toContain('raw from public dto path');
   });
 });

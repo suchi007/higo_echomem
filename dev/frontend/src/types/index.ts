@@ -12,7 +12,7 @@ export interface User {
 }
 
 export type FeatureTab = 'session' | 'sandbox' | 'global-config' | 'promotion';
-export type RightPanelTab = 'user' | 'files' | 'terminal' | 'mapping' | 'focus';
+export type RightPanelTab = 'user' | 'focus' | 'context';
 
 // 消息相关类型
 export * from './message';

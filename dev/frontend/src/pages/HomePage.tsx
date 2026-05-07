@@ -8,6 +8,7 @@ import SessionPage from './features/SessionPage'
 import SandboxPage from './features/SandboxPage'
 import GlobalConfigPage from './features/GlobalConfigPage'
 import PromotionPage from './features/PromotionPage'
+import { getSession } from '../api'
 import type { FeatureTab, RightPanelTab } from '../types'
 import type { Session } from '../api'
 import type { MessageFocus } from '../types/message'
@@ -34,16 +35,16 @@ const HomeRoutes = memo(function HomeRoutes() {
   )
 })
 
-function resolveActiveTab(pathname: string): FeatureTab | 'session' {
-  if (pathname.startsWith('/home/sandbox')) {
+function resolveActiveTab(pathname: string, routeBase: '/home'): FeatureTab | 'session' {
+  if (pathname.startsWith(`${routeBase}/sandbox`)) {
     return 'sandbox'
   }
 
-  if (pathname.startsWith('/home/global-config')) {
+  if (pathname.startsWith(`${routeBase}/global-config`)) {
     return 'global-config'
   }
 
-  if (pathname.startsWith('/home/promotion')) {
+  if (pathname.startsWith(`${routeBase}/promotion`)) {
     return 'promotion'
   }
 
@@ -53,7 +54,13 @@ function resolveActiveTab(pathname: string): FeatureTab | 'session' {
 function HomePage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const isSessionRoute = location.pathname.startsWith('/home/session')
+  const routeBase: '/home' = '/home'
+  const embedMode = useMemo(() => {
+    const params = new URLSearchParams(location.search)
+    return params.has('externalSessionKey')
+  }, [location.search])
+  const embedQueryString = useMemo(() => (embedMode ? location.search : ''), [embedMode, location.search])
+  const isSessionRoute = location.pathname.startsWith(`${routeBase}/session`)
   const leftSidebarRef = useRef<LeftSidebarRef>(null)
   
   // 从当前路径解析 sessionId
@@ -68,13 +75,14 @@ function HomePage() {
 
   const [leftSidebarUserOpen, setLeftSidebarUserOpen] = useState(!isTablet)
   const [rightSidebarMode, setRightSidebarMode] = useState<RightSidebarMode>(isMobile ? 'closed' : 'level1')
-  const [activeTab, setActiveTab] = useState<FeatureTab | 'session'>(resolveActiveTab(location.pathname))
+  const [activeTab, setActiveTab] = useState<FeatureTab | 'session'>(resolveActiveTab(location.pathname, routeBase))
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('user')
   const [sessionTitle, setSessionTitle] = useState<string>('新会话')
+  const [activeContextPath, setActiveContextPath] = useState('/')
   const [selectedFocus, setSelectedFocus] = useState<MessageFocus | undefined>(undefined)
 
   const rightSidebarOpen = rightSidebarMode !== 'closed'
-  const leftSidebarOpen = leftSidebarUserOpen
+  const leftSidebarOpen = embedMode ? false : leftSidebarUserOpen
   const leftSidebarVariant = isTablet || rightSidebarMode === 'level2' ? 'temporary' : 'persistent'
   const rightSidebarWidth =
     rightSidebarMode === 'level2'
@@ -83,9 +91,11 @@ function HomePage() {
 
   // 屏幕尺寸变化时自动调整侧边栏状态
   useEffect(() => {
-    setLeftSidebarUserOpen(!isTablet)
+    if (!embedMode) {
+      setLeftSidebarUserOpen(!isTablet)
+    }
     setRightSidebarMode(isMobile ? 'closed' : 'level1')
-  }, [isTablet, isMobile])
+  }, [embedMode, isTablet, isMobile])
 
   useEffect(() => {
     if (!canLevel2) {
@@ -101,20 +111,65 @@ function HomePage() {
   }, [rightSidebarMode])
 
   useEffect(() => {
-    setActiveTab(resolveActiveTab(location.pathname))
-  }, [location.pathname])
+    setActiveTab(resolveActiveTab(location.pathname, routeBase))
+  }, [location.pathname, routeBase])
 
   // 监听 activeSessionId 变化，及时更新标题
   useEffect(() => {
     if (activeTab === 'session') {
+      if (embedMode) {
+        if (!activeSessionId) {
+          setSessionTitle('新会话')
+          return
+        }
+
+        let active = true
+        void getSession(activeSessionId)
+          .then((session) => {
+            if (active) {
+              setSessionTitle(session.title || '新会话')
+            }
+          })
+          .catch(() => {
+            if (active) {
+              setSessionTitle('新会话')
+            }
+          })
+
+        return () => {
+          active = false
+        }
+      }
+
       const title = leftSidebarRef.current?.getActiveSessionTitle() || '新会话'
       setSessionTitle(title)
     }
-  }, [activeSessionId, activeTab])
+  }, [activeSessionId, activeTab, embedMode])
 
   useEffect(() => {
     setSelectedFocus(undefined)
+    setActiveContextPath('/')
   }, [activeSessionId])
+
+  useEffect(() => {
+    const handleContextStateChanged = (event: Event) => {
+      if (activeTab !== 'session') {
+        return
+      }
+
+      const detail = (event as CustomEvent<{ sessionId?: string; activeContextPath?: string }>).detail
+      if (!detail?.sessionId || !activeSessionId || detail.sessionId !== activeSessionId) {
+        return
+      }
+
+      setActiveContextPath(detail.activeContextPath || '/')
+    }
+
+    window.addEventListener('session:contextStateChanged', handleContextStateChanged)
+    return () => {
+      window.removeEventListener('session:contextStateChanged', handleContextStateChanged)
+    }
+  }, [activeSessionId, activeTab])
 
   // 监听会话标题变化事件（Sidebar 中标题被修改时）
   useEffect(() => {
@@ -210,8 +265,8 @@ function HomePage() {
 
   const handleTabChange = useCallback((tab: FeatureTab) => {
     setActiveTab(tab)
-    navigate(`/home/${tab}`)
-  }, [navigate])
+    navigate(`${routeBase}/${tab}${embedQueryString}`)
+  }, [embedQueryString, navigate, routeBase])
 
   const handleSessionClick = useCallback((sessionId?: string) => {
     if (sessionId && sessionId !== activeSessionId) {
@@ -222,11 +277,11 @@ function HomePage() {
 
     setActiveTab('session')
     if (sessionId) {
-      navigate(`/home/session/${sessionId}`)
+      navigate(`${routeBase}/session/${sessionId}${embedQueryString}`)
     } else {
-      navigate('/home/session')
+      navigate(`${routeBase}/session${embedQueryString}`)
     }
-  }, [activeSessionId, navigate])
+  }, [activeSessionId, embedQueryString, navigate, routeBase])
 
   const handleNewSession = useCallback((session: Session) => {
     window.dispatchEvent(new CustomEvent('session:beforeSwitch', {
@@ -235,11 +290,19 @@ function HomePage() {
 
     setActiveTab('session')
     // 导航到带 sessionId 的路由
-    navigate(`/home/session/${session.id}`)
-  }, [navigate])
+    navigate(`${routeBase}/session/${session.id}${embedQueryString}`)
+  }, [embedQueryString, navigate, routeBase])
 
   const handleRightPanelTabChange = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab)
+  }, [])
+
+  const handleResetContextPath = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('session:contextSelect', {
+        detail: { contextPath: '/' },
+      }),
+    )
   }, [])
 
   return (
@@ -251,17 +314,19 @@ function HomePage() {
         overflow: 'hidden',
       }}
     >
-      <LeftSidebar
-        ref={leftSidebarRef}
-        open={leftSidebarOpen}
-        activeTab={activeTab}
-        activeSessionId={activeSessionId}
-        onTabChange={handleTabChange}
-        onSessionClick={handleSessionClick}
-        onNewSession={handleNewSession}
-        onClose={handleCloseLeftSidebar}
-        variant={leftSidebarVariant}
-      />
+      {!embedMode && (
+        <LeftSidebar
+          ref={leftSidebarRef}
+          open={leftSidebarOpen}
+          activeTab={activeTab}
+          activeSessionId={activeSessionId}
+          onTabChange={handleTabChange}
+          onSessionClick={handleSessionClick}
+          onNewSession={handleNewSession}
+          onClose={handleCloseLeftSidebar}
+          variant={leftSidebarVariant}
+        />
+      )}
       
       <Box
         sx={{
@@ -275,6 +340,9 @@ function HomePage() {
       >
         <TitleBar
           title={getTitle(activeTab, sessionTitle)}
+          contextPath={activeTab === 'session' ? activeContextPath : undefined}
+          onResetContextPath={handleResetContextPath}
+          hideLeftToggle={embedMode}
           leftSidebarOpen={leftSidebarOpen}
           leftSidebarFloating={rightSidebarMode === 'level2'}
           rightSidebarMode={rightSidebarMode}

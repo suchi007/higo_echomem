@@ -280,6 +280,11 @@ export function sectionToToolExecution(section: Section): ToolExecution | null {
   } catch {
     // 解析失败保持 undefined
   }
+
+  const resultError =
+    result && typeof result === 'object' && typeof (result as Record<string, unknown>).error === 'string'
+      ? (result as Record<string, unknown>).error as string
+      : undefined
   
   // 优先使用 toolExecutionState，如果没有则根据 toolrsp 推断
   const state = section.toolExecutionState || (section.toolrsp ? 'completed' : 'wait')
@@ -306,6 +311,7 @@ export function sectionToToolExecution(section: Section): ToolExecution | null {
     result,
     streamOutput: snapshotOutput,
     completed: section.completed,  // 保存 completed 状态
+    error: section.error || resultError,
     timestamp: Date.now(),
   }
 }

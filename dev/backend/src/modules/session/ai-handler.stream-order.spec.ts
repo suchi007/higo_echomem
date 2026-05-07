@@ -25,6 +25,7 @@ describe('AiHandlerService stream/order guards', () => {
       messageService,
       {} as any,
       {} as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
       {} as any,
       {} as any,
       toolStreamHubService,
@@ -32,6 +33,8 @@ describe('AiHandlerService stream/order guards', () => {
       { settle: jest.fn() } as any,
       { appendToolResultsToMessages: jest.fn(), resolveToolResult: jest.fn() } as any,
       { executeTools: jest.fn() } as any,
+      { publish: jest.fn(), subscribe: jest.fn(() => jest.fn()) } as any,
+      { createExecutor: jest.fn() } as any,
       { execute: jest.fn() } as any,
       toolPolicyService,
       { beginExecution: jest.fn(), bindController: jest.fn(), finalizeExecution: jest.fn() } as any,
@@ -74,7 +77,7 @@ describe('AiHandlerService stream/order guards', () => {
 
   it('does not emit message update for completed tool status', () => {
     const service = createService() as any;
-    const emitter = new ToolStatusEmitterService(service.toolStreamHubService);
+    const emitter = new ToolStatusEmitterService(service.toolStreamHubService, service.messageService as any);
 
     const subscriber = jest.fn();
     const handler: any = {
@@ -128,12 +131,17 @@ describe('AiHandlerService stream/order guards', () => {
       subscribers: new Set([subscriber]),
       chunkHistory: [],
       abortController: { abort: modelAbort },
-      currentToolController: {
-        callId: 'tc1',
-        subSeq: 2,
-        sendDynamicInput: jest.fn(),
-        abort: toolAbort,
-      },
+      activeToolControllers: new Map([
+        [
+          2,
+          {
+            callId: 'tc1',
+            subSeq: 2,
+            sendDynamicInput: jest.fn(),
+            abort: toolAbort,
+          },
+        ],
+      ]),
     };
 
     service.handlers.set('s1:/:1', handler);

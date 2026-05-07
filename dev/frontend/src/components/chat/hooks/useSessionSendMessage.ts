@@ -8,6 +8,7 @@ import type { SessionPaginationState } from './useSessionHistory'
 
 interface UseSessionSendMessageParams {
   currentSessionId?: string
+  activeContextPath: string
   loading: boolean
   isStopping: boolean
   latestSeq: number
@@ -26,6 +27,7 @@ interface UseSessionSendMessageParams {
 
 export function useSessionSendMessage({
   currentSessionId,
+  activeContextPath,
   loading,
   isStopping,
   latestSeq,
@@ -43,6 +45,7 @@ export function useSessionSendMessage({
 }: UseSessionSendMessageParams) {
   const latestStateRef = useRef({
     currentSessionId,
+    activeContextPath,
     loading,
     isStopping,
     latestSeq,
@@ -51,16 +54,18 @@ export function useSessionSendMessage({
   useEffect(() => {
     latestStateRef.current = {
       currentSessionId,
+      activeContextPath,
       loading,
       isStopping,
       latestSeq,
     }
-  }, [currentSessionId, loading, isStopping, latestSeq])
+  }, [currentSessionId, activeContextPath, loading, isStopping, latestSeq])
 
   const sendMessage = useCallback(
     async (content: string): Promise<boolean> => {
       const {
         currentSessionId: activeSessionId,
+        activeContextPath: activeContextPathInView,
         loading: activeLoading,
         isStopping: activeStopping,
         latestSeq: activeLatestSeq,
@@ -107,10 +112,9 @@ export function useSessionSendMessage({
 
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            response = await getOrSendMessages(activeSessionId, {
+            response = await getOrSendMessages(activeSessionId, activeContextPathInView, {
               content,
               afterSeq: effectiveAfterSeq,
-              contextPath: '/',
               clientContext,
             })
             break

@@ -43,7 +43,7 @@ export class ToolExecutionRuntimeService {
   ): Promise<{ result: Promise<ToolResult>; controller?: ToolExecutionController }> {
     const { sessionId, contextPath, seq, toolSubSeq, toolCallId, toolCall, abortSignal } = input;
 
-    const toolDef = this.toolRegistry.getDefinition(toolCall.function.name);
+    const toolDef = this.toolRegistry.getDefinition(toolCall.function.name, sessionId);
     if (!toolDef) {
       throw new Error(`Tool definition not found for ${toolCall.function.name}`);
     }
@@ -100,6 +100,8 @@ export class ToolExecutionRuntimeService {
         sessionId,
         contextPath,
         seq,
+        toolCallId,
+        toolName: toolCall.function.name,
         data: toolContextData,
       },
       (status: ToolExecutionStatus, returnedGroupName: string, changedData) => {
@@ -123,6 +125,22 @@ export class ToolExecutionRuntimeService {
       },
       handleOutputStream,
       (snapshot: ToolViewSnapshotPayload) => {
+        if (snapshot.feature === 'tool_invocation') {
+          this.toolStreamHubService.publishToolInvocation(
+            sessionId,
+            contextPath,
+            seq,
+            toolSubSeq,
+            {
+              callId: snapshot.callId,
+              toolName: snapshot.toolName,
+              args: snapshot.args,
+              meta: snapshot.meta,
+            },
+          );
+          return;
+        }
+
         this.toolStreamHubService.publishToolViewSnapshot(
           sessionId,
           contextPath,

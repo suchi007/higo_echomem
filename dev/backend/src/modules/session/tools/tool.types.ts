@@ -47,6 +47,8 @@ export interface ToolContext {
   sessionId: string;
   contextPath: string;
   seq: number;
+  toolCallId?: string;
+  toolName?: string;
   data: object;  // 内存态工具数据（执行期间读写）
 }
 
@@ -68,6 +70,13 @@ export type ToolViewSnapshotPayload =
       feature: 'content_snapshot';
       mime: 'text/plain' | 'text/x-ansi' | 'application/json';
       content: string;
+      meta?: Record<string, unknown>;
+    }
+  | {
+      feature: 'tool_invocation';
+      callId: string;
+      toolName: string;
+      args: unknown;
       meta?: Record<string, unknown>;
     };
 

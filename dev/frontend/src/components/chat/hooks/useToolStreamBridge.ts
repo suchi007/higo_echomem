@@ -1,17 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { streamTool, type ToolStreamAppendEvent, type ToolStreamStateEvent, type ToolStreamUpdateEvent } from '../../../api'
+import {
+  streamTool,
+  type ToolStreamAppendEvent,
+  type ToolStreamInvokeEvent,
+  type ToolStreamStateEvent,
+  type ToolStreamUpdateEvent,
+} from '../../../api'
 import type { DisplayMessage, ToolExecution } from '../../../types/message'
+
+const TOOL_STATE_RANK: Record<ToolExecution['status'], number> = {
+  wait: 0,
+  running: 1,
+  completed: 2,
+  error: 2,
+}
+
+function resolveMonotonicToolState(
+  current: ToolExecution['status'],
+  incoming: ToolExecution['status'],
+): ToolExecution['status'] {
+  return TOOL_STATE_RANK[incoming] >= TOOL_STATE_RANK[current] ? incoming : current
+}
 
 interface UseToolStreamBridgeParams {
   currentSessionIdRef: React.MutableRefObject<string | undefined>
+  activeContextPathRef: React.MutableRefObject<string>
+  messagesRef: React.MutableRefObject<DisplayMessage[]>
   setMessages: React.Dispatch<React.SetStateAction<DisplayMessage[]>>
+  onInvokeToolCall?: (event: {
+    sessionId: string
+    seq: number
+    subSeq: number
+    callId: string
+    toolName: string
+    args: unknown
+    meta?: Record<string, unknown>
+  }) => void
 }
 
 interface StartToolStreamingOptions {
   emitTerminalEvents?: boolean
 }
 
-export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToolStreamBridgeParams) {
+export function useToolStreamBridge({ currentSessionIdRef, activeContextPathRef, messagesRef, setMessages, onInvokeToolCall }: UseToolStreamBridgeParams) {
   const [terminalStreamEvent, setTerminalStreamEvent] = useState<{
     id: number
     seq: number
@@ -108,7 +139,12 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
         }
 
         const fragment = lastMsg.fragments[fragmentIndex]
-        if (fragment.type !== 'tool' || fragment.tool.status === state) {
+        if (fragment.type !== 'tool') {
+          return prev
+        }
+
+        const nextState = resolveMonotonicToolState(fragment.tool.status, state)
+        if (fragment.tool.status === nextState) {
           return prev
         }
 
@@ -118,7 +154,7 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
           subSeq,
           tool: {
             ...fragment.tool,
-            status: state,
+            status: nextState,
           },
         }
 
@@ -173,6 +209,7 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
   const startToolStreaming = useCallback(
     (targetSessionId: string, targetSeq: number, subSeq: number, options?: StartToolStreamingOptions) => {
       const key = `${targetSeq}:${subSeq}`
+      const targetContextPath = activeContextPathRef.current
       const emitTerminalEvents = options?.emitTerminalEvents === true
       if (toolStreamAbortersRef.current.has(key)) {
         const currentMode = toolStreamModeRef.current.get(key)
@@ -194,17 +231,38 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
         return
       }
 
+      const isCurrentToolStreamTarget = (): boolean => {
+        if (targetSessionId !== currentSessionIdRef.current) {
+          return false
+        }
+        if (targetContextPath !== activeContextPathRef.current) {
+          return false
+        }
+
+        const targetMessage = messagesRef.current.find((m) => m.id === `assistant-${targetSeq}`)
+        if (!targetMessage) {
+          return false
+        }
+
+        return targetMessage.fragments.some((fragment) => fragment.type === 'tool' && fragment.subSeq === subSeq)
+      }
+
+      if (!isCurrentToolStreamTarget()) {
+        return
+      }
+
       const lastEventId = toolStreamEventIndexRef.current.get(key) ?? -1
-      const abort = streamTool(targetSessionId, '/', targetSeq, subSeq, lastEventId, {
+      const abort = streamTool(targetSessionId, activeContextPathRef.current, targetSeq, subSeq, lastEventId, {
+        shouldContinue: isCurrentToolStreamTarget,
         onAppend: (event: ToolStreamAppendEvent) => {
-          if (targetSessionId !== currentSessionIdRef.current) return
+          if (!isCurrentToolStreamTarget()) return
           toolStreamEventIndexRef.current.set(key, event.event_index)
           if (emitTerminalEvents) {
             emitTerminalStreamEvent(targetSeq, subSeq, 'append', event.chunk)
           }
         },
         onUpdate: (event: ToolStreamUpdateEvent) => {
-          if (targetSessionId !== currentSessionIdRef.current) return
+          if (!isCurrentToolStreamTarget()) return
           toolStreamEventIndexRef.current.set(key, event.event_index)
           if (typeof event.view_snapshot?.content === 'string') {
             updateToolStreamOutputFromSnapshot(targetSeq, subSeq, event.view_snapshot.content)
@@ -214,7 +272,7 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
           }
         },
         onState: (event: ToolStreamStateEvent) => {
-          if (targetSessionId !== currentSessionIdRef.current) return
+          if (!isCurrentToolStreamTarget()) return
           toolStreamEventIndexRef.current.set(key, event.event_index)
           if (typeof event.view_snapshot?.content === 'string') {
             updateToolStreamOutputFromSnapshot(targetSeq, subSeq, event.view_snapshot.content)
@@ -223,6 +281,19 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
             }
           }
           updateToolStateFromToolStream(targetSeq, subSeq, event.state)
+        },
+        onInvoke: (event: ToolStreamInvokeEvent) => {
+          if (!isCurrentToolStreamTarget()) return
+          toolStreamEventIndexRef.current.set(key, event.event_index)
+          onInvokeToolCall?.({
+            sessionId: targetSessionId,
+            seq: targetSeq,
+            subSeq,
+            callId: event.call_id,
+            toolName: event.tool_name,
+            args: event.args,
+            meta: event.meta,
+          })
         },
         onDone: () => {
           toolStreamAbortersRef.current.delete(key)
@@ -237,7 +308,15 @@ export function useToolStreamBridge({ currentSessionIdRef, setMessages }: UseToo
       toolStreamAbortersRef.current.set(key, abort)
       toolStreamModeRef.current.set(key, { emitTerminalEvents })
     },
-    [currentSessionIdRef, emitTerminalStreamEvent, updateToolStateFromToolStream, updateToolStreamOutputFromSnapshot],
+    [
+      activeContextPathRef,
+      currentSessionIdRef,
+      emitTerminalStreamEvent,
+      messagesRef,
+      onInvokeToolCall,
+      updateToolStateFromToolStream,
+      updateToolStreamOutputFromSnapshot,
+    ],
   )
 
   useEffect(() => {

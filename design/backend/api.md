@@ -20,6 +20,7 @@
 - ValidationPipe 已开启：whitelist + forbidNonWhitelisted + transform。
 - 时间字段统一返回 ISO 8601 字符串。
 - 带 sessionId 的会话接口都做所有权校验。
+- 强关联 context_path 的接口统一使用资源层级路径（/sessions/:sessionId/context-paths/:contextPath/...），不再在 body/query 里传 context_path。
 
 ## 4. 关键结构（精简）
 
@@ -91,9 +92,10 @@
 | PUT | /sessions/:sessionId | 更新会话 |
 | DELETE | /sessions/:sessionId | 删除会话 |
 | PUT | /sessions/:sessionId/favorite | 切换收藏 |
-| POST | /sessions/:sessionId/interactive/input | 交互式工具输入 |
-| POST | /sessions/:sessionId/tool-input | 工具输入 |
-| SSE(GET) | /sessions/:sessionId/tool-streaming | 工具独立流 |
+| GET | /sessions/:sessionId/context-paths | 获取 session 的 context_path 列表（watch=1 时切换为 SSE 变化流） |
+| POST | /sessions/:sessionId/context-paths/:contextPath/interactive/input | 交互式工具输入 |
+| POST | /sessions/:sessionId/context-paths/:contextPath/tool-input | 工具输入 |
+| SSE(GET) | /sessions/:sessionId/context-paths/:contextPath/tool-streaming | 工具独立流 |
 
 - GET /sessions 查询参数：
   - favorite?: boolean
@@ -103,9 +105,9 @@
 ## 5.4 Messages
 | Method | Path | 说明 |
 |---|---|---|
-| POST | /sessions/:sessionId/messages | 获取历史或发送消息 |
-| SSE(GET) | /sessions/:sessionId/streaming | 主消息流 |
-| POST | /sessions/:sessionId/stop-streaming | 停止流式输出 |
+| POST | /sessions/:sessionId/context-paths/:contextPath/messages | 获取历史或发送消息 |
+| SSE(GET) | /sessions/:sessionId/context-paths/:contextPath/streaming | 主消息流 |
+| POST | /sessions/:sessionId/context-paths/:contextPath/stop-streaming | 停止流式输出 |
 
 ## 5.5 Settings
 | Method | Path | 说明 |
@@ -142,10 +144,13 @@
 
 ## 6. 复杂接口详解
 
-### 6.1 POST /v1/sessions/:sessionId/messages
+### 6.1 POST /v1/sessions/:sessionId/context-paths/:contextPath/messages
 单接口双模式：
 - 历史模式：不传 content，必须传 afterSeq 或 beforeSeq（互斥）。
 - 发送模式：传 content，必须传 afterSeq，且不能传 beforeSeq。
+
+路径参数：
+- contextPath: string（URL 编码后的完整 context_path，例如 `%2Fplanner%2Fresearch`）
 
 请求字段：
 - content?: string
@@ -153,7 +158,6 @@
 - afterSeq?: number | before_head
 - beforeSeq?: number | after_tail
 - limit?: number（默认 20，最大 100）
-- contextPath?: string（默认 /，支持 /* 与 /xxx/* 通配）
 - clientContext?: object
 
 发送模式约束：
@@ -179,9 +183,11 @@
 - CONTEXT_SEQ_OUTDATED
 - CONTEXT_BUSY
 
-### 6.2 SSE /v1/sessions/:sessionId/streaming
+### 6.2 SSE /v1/sessions/:sessionId/context-paths/:contextPath/streaming
+路径参数：
+- contextPath: string（URL 编码后的完整 context_path）
+
 查询参数：
-- context_path: string（必填）
 - seq: integer（必填）
 
 请求头：
@@ -200,9 +206,49 @@
 - handler 不存在且消息已 completed：直接发 done。
 - handler 不存在且消息未完成：发 error + done，避免前端重试循环。
 
-### 6.3 SSE /v1/sessions/:sessionId/tool-streaming
+### 6.3 GET /v1/sessions/:sessionId/context-paths（列表 / SSE 双模式）
+用途：
+- session 级别实时通知 context_path 集合与状态变化。
+- 用于右侧上下文管理器、顶部 context_path 提示、以及跨组件状态同步。
+
 查询参数：
-- context_path: string（必填）
+- watch?: 0 | 1（默认 0）
+- include_snapshot?: boolean（仅 watch=1 时生效，默认 true）
+
+模式 A：watch=0（默认）
+- 返回普通 JSON：
+  - items: SessionContextPathItem[]
+  - defaultContextPath: string
+
+模式 B：watch=1（SSE）
+- 响应 Content-Type: text/event-stream
+- 请求头：
+  - Last-Event-ID: integer（建议传，首连可传 -1）
+
+- 事件类型：
+  - snapshot
+  - upsert
+  - remove
+  - heartbeat
+  - error
+
+SSE 事件语义：
+- snapshot：首连或需要全量重建时发送，包含当前 session 下全部 context_path 视图。
+- upsert：某个 context_path 新增或字段更新（latestSeq / latestMessageCreatedAt / latestStopReason / latestError / hasRunningHandler 等）。
+- remove：某个 context_path 被移除（当前阶段通常较少，保留兼容）。
+- heartbeat：心跳保活。
+- error：不可恢复错误，随后服务端可结束当前 SSE。
+
+SSE 顺序与幂等：
+- 同一 session 内按 event_index 单调递增。
+- 客户端按 event_index 去重与乱序保护（仅接受更大 event_index）。
+- Last-Event-ID 命中缓存窗口时，服务端应补发缺失事件；否则直接发送 snapshot（全量重建）。
+
+### 6.4 SSE /v1/sessions/:sessionId/context-paths/:contextPath/tool-streaming
+路径参数：
+- contextPath: string（URL 编码后的完整 context_path）
+
+查询参数：
 - seq: integer（必填）
 - sub_seq: integer（必填）
 
@@ -213,7 +259,7 @@
 - id = eventIndex
 - data = { event_index, ...payload }
 
-### 6.3.1 SSE 事件字段表（主消息流）
+### 6.4.1 SSE 事件字段表（主消息流）
 
 通用包结构：
 - event: 事件名（create/append/update/title/error/done/heartbeat）
@@ -261,7 +307,7 @@ done:
 heartbeat:
 - ts: number（毫秒时间戳）
 
-### 6.3.2 SSE 事件字段表（工具流）
+### 6.4.2 SSE 事件字段表（工具流）
 
 通用包结构：
 - event: start | update | append | state | done | error | heartbeat | control
@@ -277,6 +323,40 @@ heartbeat:
   - message?: string
   - stopReason?: string
   - snapshot?: { version, mime, content, meta? }
+
+### 6.4.3 SSE 事件字段表（session context_path 事件流）
+
+通用包结构：
+- event: snapshot | upsert | remove | heartbeat | error
+- id: event_index（字符串）
+- data: { event_index, ...payload }
+
+SessionContextPathItem（事件内结构）：
+- contextPath: string
+- parentContextPath?: string
+- latestSeq?: number
+- latestMessageCreatedAt?: string（ISO 8601）
+- latestStopReason?: stop | length | error
+- latestError?: string
+- hasRunningHandler?: boolean
+
+snapshot:
+- items: SessionContextPathItem[]
+- defaultContextPath: string（当前固定 '/'）
+
+upsert:
+- item: SessionContextPathItem
+- changedFields?: string[]（可选；用于前端精细更新）
+
+remove:
+- contextPath: string
+
+heartbeat:
+- ts: number（毫秒时间戳）
+
+error:
+- code: string
+- message: string
 
 ### 6.4 SSH 文件接口
 
@@ -308,10 +388,11 @@ heartbeat:
 
 ### 6.5 工具输入接口
 
-#### POST /v1/sessions/:sessionId/interactive/input
-#### POST /v1/sessions/:sessionId/tool-input
+#### POST /v1/sessions/:sessionId/context-paths/:contextPath/interactive/input
+#### POST /v1/sessions/:sessionId/context-paths/:contextPath/tool-input
+- 路径参数：
+  - contextPath: string（URL 编码后的完整 context_path）
 - Body:
-  - contextPath: string
   - seq: integer
   - subSeq: integer
   - input: any
@@ -356,8 +437,9 @@ heartbeat:
 - 若未提供 label，服务端默认使用 p{targetPort}（例如 p3000）
 
 ### 7.7 StopStreaming
-- context_path: string
-- seq: number
+- Path: /v1/sessions/:sessionId/context-paths/:contextPath/stop-streaming
+- Body:
+  - seq: number
 
 ### 7.8 UpdateUserGlobalPrompt
 - content: string（最大 8000）

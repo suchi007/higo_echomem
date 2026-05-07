@@ -18,7 +18,8 @@ const PURPOSE_PARAMETER_SCHEMA: ToolParameterSchema = {
 @Injectable()
 export class ToolRegistryService {
   private readonly logger = new Logger(ToolRegistryService.name);
-  private readonly tools = new Map<string, RegisteredTool>();
+  private readonly builtinTools = new Map<string, RegisteredTool>();
+  private readonly sessionTools = new Map<string, Map<string, RegisteredTool>>();
 
   /**
    * 注册工具
@@ -32,12 +33,44 @@ export class ToolRegistryService {
       throw new Error(`Tool "${name}" must specify a group`);
     }
 
-    if (this.tools.has(name)) {
+    if (this.builtinTools.has(name)) {
       this.logger.warn(`Tool ${name} already registered, overwriting`);
     }
 
-    this.tools.set(name, { definition: normalizedDefinition, executor });
+    this.builtinTools.set(name, { definition: normalizedDefinition, executor });
     this.logger.log(`Registered tool: ${name} (group: ${normalizedDefinition.function.group})`);
+  }
+
+  registerSessionTool(sessionId: string, definition: ToolDefinition, executor: ToolExecutor): void {
+    const normalizedDefinition = this.withPurposeParameter(definition);
+    const name = normalizedDefinition.function.name;
+
+    if (!normalizedDefinition.function.group) {
+      throw new Error(`Tool "${name}" must specify a group`);
+    }
+
+    const scoped = this.sessionTools.get(sessionId) ?? new Map<string, RegisteredTool>();
+    scoped.set(name, { definition: normalizedDefinition, executor });
+    this.sessionTools.set(sessionId, scoped);
+  }
+
+  replaceSessionTools(
+    sessionId: string,
+    tools: Array<{ definition: ToolDefinition; executor: ToolExecutor }>,
+  ): void {
+    const scoped = new Map<string, RegisteredTool>();
+    for (const { definition, executor } of tools) {
+      const normalizedDefinition = this.withPurposeParameter(definition);
+      scoped.set(normalizedDefinition.function.name, {
+        definition: normalizedDefinition,
+        executor,
+      });
+    }
+    this.sessionTools.set(sessionId, scoped);
+  }
+
+  clearSessionTools(sessionId: string): void {
+    this.sessionTools.delete(sessionId);
   }
 
   private withPurposeParameter(definition: ToolDefinition): ToolDefinition {
@@ -78,49 +111,73 @@ export class ToolRegistryService {
   /**
    * 获取工具执行器
    */
-  getExecutor(name: string): ToolExecutor | undefined {
-    return this.tools.get(name)?.executor;
+  getExecutor(name: string, sessionId?: string): ToolExecutor | undefined {
+    if (sessionId) {
+      const scoped = this.sessionTools.get(sessionId)?.get(name)?.executor;
+      if (scoped) {
+        return scoped;
+      }
+    }
+
+    return this.builtinTools.get(name)?.executor;
   }
 
   /**
    * 获取工具定义
    */
-  getDefinition(name: string): ToolDefinition | undefined {
-    return this.tools.get(name)?.definition;
+  getDefinition(name: string, sessionId?: string): ToolDefinition | undefined {
+    if (sessionId) {
+      const scoped = this.sessionTools.get(sessionId)?.get(name)?.definition;
+      if (scoped) {
+        return scoped;
+      }
+    }
+
+    return this.builtinTools.get(name)?.definition;
   }
 
   /**
    * 获取工具定义（用于传给 AI）
    */
-  getDefinitions(): ToolDefinition[] {
-    return Array.from(this.tools.values()).map(t => t.definition);
+  getDefinitions(sessionId?: string): ToolDefinition[] {
+    const builtin = Array.from(this.builtinTools.values()).map((t) => t.definition);
+    if (!sessionId) {
+      return builtin;
+    }
+
+    const scoped = Array.from(this.sessionTools.get(sessionId)?.values() ?? []).map((t) => t.definition);
+    return [...builtin, ...scoped];
   }
 
   /**
    * 检查工具是否存在
    */
-  has(name: string): boolean {
-    return this.tools.has(name);
+  has(name: string, sessionId?: string): boolean {
+    if (sessionId && this.sessionTools.get(sessionId)?.has(name)) {
+      return true;
+    }
+    return this.builtinTools.has(name);
   }
 
   /**
    * 获取所有工具名称
    */
   getNames(): string[] {
-    return Array.from(this.tools.keys());
+    return Array.from(this.builtinTools.keys());
   }
 
   /**
    * 注销工具
    */
   unregister(name: string): boolean {
-    return this.tools.delete(name);
+    return this.builtinTools.delete(name);
   }
 
   /**
    * 清空所有工具
    */
   clear(): void {
-    this.tools.clear();
+    this.builtinTools.clear();
+    this.sessionTools.clear();
   }
 }

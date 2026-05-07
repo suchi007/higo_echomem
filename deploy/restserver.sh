@@ -50,6 +50,20 @@ log_debug() {
     echo -e "${BLUE}[DEBUG]${NC} $1"
 }
 
+resolve_frontend_build_version() {
+    if [ -n "${FE_BUILD_VERSION:-}" ]; then
+        echo "$FE_BUILD_VERSION"
+        return
+    fi
+
+    if git -C "$PROJECT_ROOT" rev-parse --short HEAD >/dev/null 2>&1; then
+        git -C "$PROJECT_ROOT" rev-parse --short HEAD
+        return
+    fi
+
+    date +%Y%m%d%H%M%S
+}
+
 show_log_tail() {
     local log_file=$1
     local lines=${2:-40}
@@ -229,17 +243,17 @@ JWT_EXPIRES_IN=7d
 
 # ==================== Backend 配置 ====================
 
-# AI 模型配置
-AI_API_KEY=your_api_key_here
-AI_API_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-AI_MODEL=qwen-plus
+# AI 模型配置（Primary）
+AI_PRIMARY_API_KEY=your_api_key_here
+AI_PRIMARY_API_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+AI_PRIMARY_MODEL=qwen-plus
 AI_TEMPERATURE=0.7
 AI_MAX_TOKENS=2048
 EOF
         # 替换占位符
         sed -i "s|WORKING_DIR_PLACEHOLDER|$WORKING_DIR|g" "$env_file"
         
-        log_warn "请编辑 $env_file 配置 AI_API_KEY 等敏感信息"
+        log_warn "请编辑 $env_file 配置 AI_PRIMARY_API_KEY 等敏感信息"
     fi
 }
 
@@ -399,6 +413,11 @@ start_backend() {
     source "$WORKING_DIR/.env"
     set +a
 
+    local fe_build_version
+    fe_build_version=$(resolve_frontend_build_version)
+    export FE_BUILD_VERSION="$fe_build_version"
+    log_info "前端版本标识: $FE_BUILD_VERSION"
+
     # 生产启动流程：先增量编译，再运行编译产物
     log_info "增量编译后端..."
     npm run build
@@ -494,6 +513,12 @@ start_frontend() {
     # 设置后端 API 地址
     local backend_port=$(get_port backend)
     export VITE_BACKEND_API_URL="http://localhost:$backend_port"
+
+    local fe_build_version
+    fe_build_version=$(resolve_frontend_build_version)
+    export FE_BUILD_VERSION="$fe_build_version"
+    export VITE_APP_VERSION="$fe_build_version"
+    log_info "前端编译版本: $VITE_APP_VERSION"
 
     # 生产启动流程：先构建前端，再以 preview 提供静态资源服务
     log_info "编译前端..."

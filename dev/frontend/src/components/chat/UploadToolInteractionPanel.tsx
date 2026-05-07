@@ -1,5 +1,6 @@
 import { useRef } from 'react'
-import { Alert, Button, LinearProgress, Paper, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, IconButton, LinearProgress, Paper, Stack, Typography } from '@mui/material'
+import Minimize from '@mui/icons-material/Minimize'
 
 interface UploadToolArgs {
   envId: string
@@ -25,6 +26,7 @@ interface UploadToolInteractionPanelProps {
   onSelectFiles: (files: File[]) => void
   onConfirm: () => void
   onCancel: () => void
+  onMinimize: () => void
 }
 
 function formatBytes(bytes: number): string {
@@ -55,6 +57,7 @@ export function UploadToolInteractionPanel({
   onSelectFiles,
   onConfirm,
   onCancel,
+  onMinimize,
 }: UploadToolInteractionPanelProps) {
   const uploadFileInputRef = useRef<HTMLInputElement>(null)
 
@@ -74,9 +77,14 @@ export function UploadToolInteractionPanel({
       }}
     >
       <Stack spacing={1.5}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          文件上传请求
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+            文件上传请求
+          </Typography>
+          <IconButton size="small" onClick={onMinimize}>
+            <Minimize sx={{ fontSize: 18 }} />
+          </IconButton>
+        </Box>
         <Typography variant="body2" color="text.secondary">
           环境: {sshEnvName || '加载中...'}
         </Typography>

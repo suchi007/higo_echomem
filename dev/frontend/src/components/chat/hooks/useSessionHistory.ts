@@ -14,6 +14,7 @@ interface SectionsMapEntry {
 
 interface UseSessionHistoryParams {
   currentSessionId?: string
+  activeContextPath: string
   currentSessionIdRef: React.MutableRefObject<string | undefined>
   startStreaming: (targetSessionId: string, targetSeq: number, contextPath: string, lastEventId: number) => void
   sectionsMapRef: React.MutableRefObject<Map<number, SectionsMapEntry>>
@@ -115,6 +116,7 @@ function getTopVisibleSeq(container: HTMLDivElement, messageNodes: HTMLElement[]
 
 export function useSessionHistory({
   currentSessionId,
+  activeContextPath,
   currentSessionIdRef,
   startStreaming,
   sectionsMapRef,
@@ -148,7 +150,7 @@ export function useSessionHistory({
       setLoading(true)
       setError(null)
 
-      const response = await getLatestMessages(currentSessionId, LATEST_MESSAGES_WINDOW_SIZE)
+      const response = await getLatestMessages(currentSessionId, activeContextPath, LATEST_MESSAGES_WINDOW_SIZE)
 
       const displayMessages: DisplayMessage[] = []
       response.messages.forEach((msg) => {
@@ -229,6 +231,7 @@ export function useSessionHistory({
     }
   }, [
     currentSessionId,
+    activeContextPath,
     currentSessionIdRef,
     sectionsMapRef,
     setMessages,
@@ -259,10 +262,9 @@ export function useSessionHistory({
 
       setPaginationState((prev) => ({ ...prev, isLoadingMore: true }))
 
-      const response = await getOrSendMessages(currentSessionId, {
+      const response = await getOrSendMessages(currentSessionId, activeContextPath, {
         beforeSeq: paginationState.oldestSeq,
         limit: LOAD_OLDER_PAGE_SIZE,
-        contextPath: '/',
       })
 
       const newDisplayMessages: DisplayMessage[] = []
@@ -311,6 +313,7 @@ export function useSessionHistory({
     }
   }, [
     currentSessionId,
+    activeContextPath,
     isAutoScrollRef,
     messagesContainerRef,
     paginationState.hasMoreOld,

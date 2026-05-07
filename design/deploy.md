@@ -93,9 +93,13 @@ JWT_EXPIRES_IN=7d
 ENCRYPTION_KEY=<replace-with-strong-random-secret>
 
 # AI 配置（示例占位）
-AI_API_KEY=<replace-with-provider-api-key>
-AI_API_URL=https://api.example.ai/v1
-AI_MODEL=<replace-with-model-name>
+AI_PRIMARY_API_KEY=<replace-with-provider-api-key>
+AI_PRIMARY_API_URL=https://api.example.ai/v1
+AI_PRIMARY_MODEL=<replace-with-model-name>
+# 可选：为标题、摘要等低成本场景指定 Fast 模型
+# AI_FAST_API_KEY=<replace-with-provider-api-key>
+# AI_FAST_API_URL=https://api.example.ai/v1
+# AI_FAST_MODEL=<replace-with-fast-model-name>
 AI_TEMPERATURE=0.7
 AI_MAX_TOKENS=8192
 AI_MODEL_CONTEXT_WINDOW=128000

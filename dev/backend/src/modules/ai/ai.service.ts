@@ -9,26 +9,58 @@ type ReasoningContentFeedbackMode = 'NONE' | 'EMPTY' | 'RAW';
 export class AiService {
   private readonly logger = new Logger(AiService.name);
   private openai: OpenAI;
-  private titleOpenai: OpenAI;
+  private fastOpenai: OpenAI;
+
+  private getConfigString(key: string): string | undefined {
+    const value = this.configService.get<string>(key);
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+    return undefined;
+  }
+
+  private getPrimaryApiKey(): string | undefined {
+    return this.getConfigString('AI_PRIMARY_API_KEY');
+  }
+
+  private getPrimaryApiUrl(): string | undefined {
+    return this.getConfigString('AI_PRIMARY_API_URL');
+  }
+
+  private getPrimaryModel(): string {
+    return this.getConfigString('AI_PRIMARY_MODEL') || 'qwen-plus';
+  }
+
+  private getFastApiKey(): string | undefined {
+    return this.getConfigString('AI_FAST_API_KEY');
+  }
+
+  private getFastApiUrl(): string | undefined {
+    return this.getConfigString('AI_FAST_API_URL');
+  }
+
+  private getFastModel(): string {
+    return this.getConfigString('AI_FAST_MODEL') || this.getPrimaryModel();
+  }
 
   constructor(private configService: ConfigService) {
-    // 主模型客户端
+    // Primary 模型客户端
     this.openai = new OpenAI({
-      apiKey: this.configService.get('AI_API_KEY'),
-      baseURL: this.configService.get('AI_API_URL'),
+      apiKey: this.getPrimaryApiKey(),
+      baseURL: this.getPrimaryApiUrl(),
     });
 
-    // 标题模型客户端（支持独立配置）
-    const titleApiKey = this.configService.get('AI_TITLE_API_KEY');
-    const titleApiUrl = this.configService.get('AI_TITLE_API_URL');
-    if (titleApiKey && titleApiUrl) {
-      this.titleOpenai = new OpenAI({
-        apiKey: titleApiKey,
-        baseURL: titleApiUrl,
+    // Fast 模型客户端（支持独立配置）
+    const fastApiKey = this.getFastApiKey();
+    const fastApiUrl = this.getFastApiUrl();
+    if (fastApiKey && fastApiUrl) {
+      this.fastOpenai = new OpenAI({
+        apiKey: fastApiKey,
+        baseURL: fastApiUrl,
       });
     } else {
-      // 未配置独立标题模型时，使用主模型
-      this.titleOpenai = this.openai;
+      // 未配置独立 Fast 模型时，使用 Primary 模型
+      this.fastOpenai = this.openai;
     }
   }
 
@@ -82,7 +114,7 @@ export class AiService {
     }
 
     const streamParams: any = {
-      model: this.configService.get('AI_MODEL') || 'qwen-plus',
+      model: this.getPrimaryModel(),
       messages: normalizedMessages,
       temperature: parseFloat(this.configService.get('AI_TEMPERATURE') || '0.7'),
       max_tokens: parseInt(this.configService.get('AI_MAX_TOKENS') || '2048'),
@@ -116,7 +148,7 @@ export class AiService {
       this.logger.debug('Calling AI API with messages:', JSON.stringify(messages, null, 2));
 
       const stream = await this.openai.chat.completions.create({
-        model: this.configService.get('AI_MODEL') || 'qwen-plus',
+        model: this.getPrimaryModel(),
         messages,
         temperature: parseFloat(this.configService.get('AI_TEMPERATURE') || '0.7'),
         max_tokens: parseInt(this.configService.get('AI_MAX_TOKENS') || '2048'),
@@ -156,21 +188,21 @@ export class AiService {
 
   /**
    * 生成会话标题
-   * 使用 AI_TITLE_MODEL 配置的模型，若未配置则使用 AI_MODEL
-   * 支持独立配置 AI_TITLE_API_KEY 和 AI_TITLE_API_URL 使用不同供应商
+   * 使用 Fast 模型配置；若未配置则回退到 Primary 模型。
+   * 支持独立配置 Fast API Key/URL 使用不同供应商。
    */
   async generateTitle(userMessage: string): Promise<string> {
     const startTime = Date.now();
     try {
-      const titleModel = this.configService.get('AI_TITLE_MODEL') || this.configService.get('AI_MODEL') || 'qwen-plus';
+      const titleModel = this.getFastModel();
 
       // 记录使用的模型和客户端配置
-      const titleApiKey = this.configService.get('AI_TITLE_API_KEY');
-      const titleApiUrl = this.configService.get('AI_TITLE_API_URL');
-      const isIndependentClient = !!(titleApiKey && titleApiUrl);
-      this.logger.log(`[标题生成] 使用模型: ${titleModel}, 独立客户端: ${isIndependentClient ? '是' : '否(使用主模型客户端)'}`);
+      const fastApiKey = this.getFastApiKey();
+      const fastApiUrl = this.getFastApiUrl();
+      const isIndependentClient = !!(fastApiKey && fastApiUrl);
+      this.logger.log(`[标题生成] 使用模型: ${titleModel}, 独立客户端: ${isIndependentClient ? '是' : '否(使用Primary模型客户端)'}`);
 
-      const response = await this.titleOpenai.chat.completions.create({
+      const response = await this.fastOpenai.chat.completions.create({
         model: titleModel,
         messages: [
           {

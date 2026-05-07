@@ -98,6 +98,19 @@ export const theme = createTheme({
     borderRadius: 12,
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        html: {
+          overscrollBehaviorX: 'none',
+        },
+        body: {
+          overscrollBehaviorX: 'none',
+        },
+        '#root': {
+          overscrollBehaviorX: 'none',
+        },
+      },
+    },
     MuiButton: {
       styleOverrides: {
         root: {

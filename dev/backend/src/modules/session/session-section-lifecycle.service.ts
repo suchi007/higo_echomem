@@ -55,6 +55,16 @@ export interface EnsureToolSectionResult {
 export class SessionSectionLifecycleService {
   constructor(private readonly messageService: MessageService) {}
 
+  private async closeCurrentNonToolSection(
+    handler: SectionLifecycleHandler,
+    sendUpdate: (subSeq: number, data: Record<string, any>) => void,
+  ): Promise<boolean> {
+    if (handler.buffer.currentSectionType === 'tool') {
+      return false;
+    }
+    return this.closeCurrentSection(handler, sendUpdate);
+  }
+
   async closeCurrentSection(
     handler: SectionLifecycleHandler,
     sendUpdate: (subSeq: number, data: Record<string, any>) => void,
@@ -94,7 +104,7 @@ export class SessionSectionLifecycleService {
     }
 
     if (buffer.currentSectionType !== type) {
-      await this.closeCurrentSection(handler, sendUpdate);
+      await this.closeCurrentNonToolSection(handler, sendUpdate);
 
       const sectionPayload = {
         type,
@@ -159,7 +169,7 @@ export class SessionSectionLifecycleService {
     const pendingTool = pendingById || pendingByTemp;
 
     if (!pendingTool) {
-      await this.closeCurrentSection(handler, sendUpdate);
+      await this.closeCurrentNonToolSection(handler, sendUpdate);
 
       const section = await this.messageService.createSection(sessionId, seq, contextPath, {
         type: 'tool',

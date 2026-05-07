@@ -96,6 +96,8 @@ interface SubAgentMessageService {
 
 interface SubAgentHandlerService {
   isContextProcessing?: (sessionId: string, contextPath: string) => boolean;
+  tryReserveContextStart?: (sessionId: string, contextPath: string) => boolean;
+  releaseContextStartReservation?: (sessionId: string, contextPath: string) => void;
   startHandler: (
     sessionId: string,
     seq: number,
@@ -308,75 +310,113 @@ async function runSubAgentAndCollectConclusion(
     throw new Error('AGENT_002: 子代理执行失败（服务未初始化）');
   }
 
-  if (handlerServiceRef.isContextProcessing?.(sessionId, contextPath)) {
-    throw new Error('AGENT_002: 子代理执行失败（CONTEXT_BUSY: 上下文忙碌，请稍后重试）');
-  }
-
   const runSingleRound = async (roundPrompt: string): Promise<string | null> => {
-    const msg = await messageServiceRef!.createMessage(sessionId, roundPrompt, contextPath);
-    onStarted?.(msg.seq);
+    const reserved = handlerServiceRef!.tryReserveContextStart
+      ? handlerServiceRef!.tryReserveContextStart(sessionId, contextPath)
+      : !handlerServiceRef!.isContextProcessing?.(sessionId, contextPath);
 
-    if (isAborted?.() || signal?.aborted) {
-      if (handlerServiceRef!.stopHandler) {
-        void handlerServiceRef!.stopHandler(sessionId, contextPath, msg.seq);
-      }
-      throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
+    if (!reserved) {
+      throw new Error('AGENT_002: 子代理执行失败（CONTEXT_BUSY: 上下文忙碌，请稍后重试）');
     }
 
-    await handlerServiceRef!.startHandler(sessionId, msg.seq, contextPath, roundPrompt);
+    try {
+      const msg = await messageServiceRef!.createMessage(sessionId, roundPrompt, contextPath);
+      onStarted?.(msg.seq);
 
-    let done = false;
-    const collector = new SectionStreamCollector();
+      if (isAborted?.() || signal?.aborted) {
+        if (handlerServiceRef!.stopHandler) {
+          void handlerServiceRef!.stopHandler(sessionId, contextPath, msg.seq);
+        }
+        throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
+      }
 
-    const reader = (async () => {
-      for await (const chunk of handlerServiceRef!.getStreamingContent(sessionId, contextPath, msg.seq, 0)) {
-        if (signal?.aborted || isAborted?.()) {
-          if (handlerServiceRef!.stopHandler) {
-            void handlerServiceRef!.stopHandler(sessionId, contextPath, msg.seq);
+      await handlerServiceRef!.startHandler(sessionId, msg.seq, contextPath, roundPrompt);
+
+      let done = false;
+      const collector = new SectionStreamCollector();
+      const emittedInvocationCallIds = new Set<string>();
+
+      const reader = (async () => {
+        for await (const chunk of handlerServiceRef!.getStreamingContent(sessionId, contextPath, msg.seq, 0)) {
+          if (signal?.aborted || isAborted?.()) {
+            if (handlerServiceRef!.stopHandler) {
+              void handlerServiceRef!.stopHandler(sessionId, contextPath, msg.seq);
+            }
+            throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
           }
-          throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
-        }
 
-        const consumeResult = collector.consume(chunk.eventType, chunk.data);
-        if (consumeResult.outputDelta) {
-          onOutputStream?.(consumeResult.outputDelta);
-        }
+          const consumeResult = collector.consume(chunk.eventType, chunk.data);
 
-        for (const snapshot of consumeResult.snapshots) {
-          onViewSnapshot?.({
-            feature: 'content_snapshot',
-            mime: snapshot.mime,
-            content: snapshot.content,
-            meta: {
-              sub_seq: snapshot.subSeq,
-              section_type: snapshot.type,
-              ...(snapshot.meta || {}),
-            },
-          });
-        }
+          const chunkData = (chunk.data || {}) as {
+            toolname?: unknown;
+            toolargs?: unknown;
+            argsReady?: unknown;
+            tool_call_id?: unknown;
+            subSeq?: unknown;
+          };
+          const callId = typeof chunkData.tool_call_id === 'string' ? chunkData.tool_call_id.trim() : '';
+          const toolName = typeof chunkData.toolname === 'string' ? chunkData.toolname.trim() : '';
+          const argsReady = chunkData.argsReady === true;
+          const rawArgs = typeof chunkData.toolargs === 'string' ? chunkData.toolargs : '';
+          if (argsReady && callId && toolName && !emittedInvocationCallIds.has(callId)) {
+            const parsedArgs = rawArgs ? parseJsonObjectSafe(rawArgs) : null;
+            if (parsedArgs) {
+              onViewSnapshot?.({
+                feature: 'tool_invocation',
+                callId,
+                toolName,
+                args: parsedArgs,
+                meta: {
+                  source: 'sub_agent_child_stream',
+                  sub_seq: typeof chunkData.subSeq === 'number' ? chunkData.subSeq : undefined,
+                },
+              });
+              emittedInvocationCallIds.add(callId);
+            }
+          }
 
-        if (chunk.eventType === 'error') {
-          throw new Error(`AGENT_002: 子代理执行失败（${chunk.data?.error || '未知错误'}）`);
-        }
+          if (consumeResult.outputDelta) {
+            onOutputStream?.(consumeResult.outputDelta);
+          }
 
-        if (chunk.eventType === 'done') {
-          done = true;
-          break;
+          for (const snapshot of consumeResult.snapshots) {
+            onViewSnapshot?.({
+              feature: 'content_snapshot',
+              mime: snapshot.mime,
+              content: snapshot.content,
+              meta: {
+                sub_seq: snapshot.subSeq,
+                section_type: snapshot.type,
+                ...(snapshot.meta || {}),
+              },
+            });
+          }
+
+          if (chunk.eventType === 'error') {
+            throw new Error(`AGENT_002: 子代理执行失败（${chunk.data?.error || '未知错误'}）`);
+          }
+
+          if (chunk.eventType === 'done') {
+            done = true;
+            break;
+          }
         }
+      })();
+
+      if (abortPromise) {
+        await Promise.race([reader, abortPromise]);
+      } else {
+        await reader;
       }
-    })();
 
-    if (abortPromise) {
-      await Promise.race([reader, abortPromise]);
-    } else {
-      await reader;
+      if (!done) {
+        throw new Error('AGENT_002: 子代理执行失败（未正常完成）');
+      }
+
+      return collector.getSubmittedConclusion();
+    } finally {
+      handlerServiceRef?.releaseContextStartReservation?.(sessionId, contextPath);
     }
-
-    if (!done) {
-      throw new Error('AGENT_002: 子代理执行失败（未正常完成）');
-    }
-
-    return collector.getSubmittedConclusion();
   };
 
   const reminder = '【提醒】本次 sub-agent 对话未检测到显式结论回传。请在结束前调用 sub_agent(action=report) 提交 summary。';
@@ -467,6 +507,18 @@ function normalizeReportArtifacts(value: unknown): ReportEnvironmentArtifacts[] 
   });
 
   return normalized;
+}
+
+function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 function buildSubAgentHelp(targetAction?: string): Record<string, unknown> {

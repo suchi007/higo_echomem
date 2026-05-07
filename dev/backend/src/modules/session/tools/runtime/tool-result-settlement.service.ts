@@ -59,11 +59,15 @@ export class ToolResultSettlementService {
       error: result.error,
       executionTime: result.executionTime,
     });
+    const toolErrorMessage = result.success
+      ? undefined
+      : (result.error || 'Tool execution failed');
 
     sendUpdate(subSeq, {
       completed: true,
       toolrsp: JSON.stringify(finalRsp),
       tool_execution_state: newState,
+      error: toolErrorMessage,
     });
 
     this.toolStreamHubService.completeStream(
@@ -104,6 +108,7 @@ export class ToolResultSettlementService {
     await this.messageService.updateSectionContent(sessionId, seq, contextPath, subSeq, {
       toolrsp: JSON.stringify(finalRsp),
       toolExecutionState: newState,
+      error: toolErrorMessage,
       viewState: latestViewSnapshot ? JSON.stringify(latestViewSnapshot.snapshot) : undefined,
       viewStateEventId: latestViewSnapshot?.eventIndex,
       completed: true,

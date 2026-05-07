@@ -9,6 +9,7 @@ export type ToolStreamEventType =
   | 'start'
   | 'update'
   | 'append'
+  | 'invoke'
   | 'state'
   | 'done'
   | 'error'
@@ -205,7 +206,7 @@ export class ToolStreamHubService {
     contextPath: string,
     seq: number,
     subSeq: number,
-    snapshot: ToolViewSnapshotPayload,
+    snapshot: Extract<ToolViewSnapshotPayload, { feature: 'content_snapshot' }>,
   ): void {
     this.publishViewSnapshot(sessionId, contextPath, seq, subSeq, {
       version: 1,
@@ -213,6 +214,28 @@ export class ToolStreamHubService {
       content: snapshot.content,
       meta: snapshot.meta,
     });
+  }
+
+  publishToolInvocation(
+    sessionId: string,
+    contextPath: string,
+    seq: number,
+    subSeq: number,
+    payload: {
+      callId: string;
+      toolName: string;
+      args: unknown;
+      meta?: Record<string, unknown>;
+    },
+  ): void {
+    const context = this.getContextOrThrow(sessionId, contextPath, seq, subSeq);
+    this.emit(context, 'invoke', {
+      sub_seq: subSeq,
+      call_id: payload.callId,
+      tool_name: payload.toolName,
+      args: payload.args,
+      meta: payload.meta,
+    }, true);
   }
 
   getLatestViewSnapshot(

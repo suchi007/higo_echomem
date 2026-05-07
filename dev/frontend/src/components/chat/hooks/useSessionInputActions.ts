@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 interface UseSessionInputActionsParams {
   loading: boolean
   isStopping: boolean
+  isReadonly?: boolean
   currentSessionId?: string
   streamingSeq: number | null
   inputRef: React.RefObject<HTMLInputElement | null>
@@ -12,6 +13,7 @@ interface UseSessionInputActionsParams {
 export function useSessionInputActions({
   loading,
   isStopping,
+  isReadonly = false,
   currentSessionId,
   streamingSeq,
   inputRef,
@@ -19,18 +21,18 @@ export function useSessionInputActions({
 }: UseSessionInputActionsParams) {
   const handleSend = useCallback(async () => {
     const value = inputRef.current?.value?.trim() || ''
-    if (!value || loading || !currentSessionId || isStopping) return
+    if (!value || loading || !currentSessionId || isStopping || isReadonly) return
 
     const sent = await sendMessage(value)
     if (sent && inputRef.current) {
       inputRef.current.value = ''
     }
-  }, [currentSessionId, inputRef, isStopping, loading, sendMessage])
+  }, [currentSessionId, inputRef, isReadonly, isStopping, loading, sendMessage])
 
   const handleQuickUploadIntent = useCallback(async () => {
-    if (loading || !currentSessionId || isStopping || !!streamingSeq) return
+    if (loading || !currentSessionId || isStopping || !!streamingSeq || isReadonly) return
     await sendMessage('我要上传文件')
-  }, [currentSessionId, isStopping, loading, sendMessage, streamingSeq])
+  }, [currentSessionId, isReadonly, isStopping, loading, sendMessage, streamingSeq])
 
   return {
     handleSend,

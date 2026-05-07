@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DisplayMessage, ToolExecution } from '../../../types/message'
+import { isTerminalInteractiveTool } from '../tooling/interactiveToolCatalog'
 
 const INTERACTIVE_TOOL_CONFIRM_MS = 3000
-
-const isTerminalInteractiveTool = (toolName?: string): boolean => toolName === 'ssh_execute'
 
 function parseAssistantSeq(messageId: string): number | null {
   if (!messageId.startsWith('assistant-')) {
@@ -25,22 +24,27 @@ interface UseInteractiveTerminalToolParams {
   clearTerminalStreamEvent: () => void
 }
 
+export interface InteractiveTerminalToolState {
+  seq: number
+  subSeq: number
+  toolName: string
+  startTime: number
+  isConfirmed: boolean
+}
+
+const buildToolKey = (seq: number, subSeq: number): string => `${seq}:${subSeq}`
+
 export function useInteractiveTerminalTool({
   messages,
   currentSessionId,
   startToolStreaming,
   clearTerminalStreamEvent,
 }: UseInteractiveTerminalToolParams) {
-  const [interactiveTool, setInteractiveTool] = useState<{
-    seq: number
-    subSeq: number
-    toolName: string
-    startTime: number
-    isConfirmed: boolean
-  } | null>(null)
+  const [interactiveTools, setInteractiveTools] = useState<InteractiveTerminalToolState[]>([])
 
-  const interactiveToolRef = useRef(interactiveTool)
-  const interactiveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const interactiveToolsRef = useRef<InteractiveTerminalToolState[]>(interactiveTools)
+  const interactiveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const startedStreamKeysRef = useRef<Set<string>>(new Set())
   const messagesRef = useRef(messages)
 
   useEffect(() => {
@@ -53,7 +57,7 @@ export function useInteractiveTerminalTool({
     }
 
     const targetMessage = messagesRef.current.find((message) => message.id === `assistant-${seq}`)
-    if (!targetMessage || targetMessage.isStreaming !== true) {
+    if (!targetMessage) {
       return false
     }
 
@@ -69,29 +73,28 @@ export function useInteractiveTerminalTool({
   }, [])
 
   useEffect(() => {
-    interactiveToolRef.current = interactiveTool
-  }, [interactiveTool])
+    interactiveToolsRef.current = interactiveTools
+  }, [interactiveTools])
 
   const resetInteractiveTool = useCallback(() => {
-    if (interactiveTimerRef.current) {
-      clearTimeout(interactiveTimerRef.current)
-      interactiveTimerRef.current = null
-    }
-    setInteractiveTool(null)
+    interactiveTimersRef.current.forEach((timer) => {
+      clearTimeout(timer)
+    })
+    interactiveTimersRef.current.clear()
+    startedStreamKeysRef.current.clear()
+    setInteractiveTools([])
   }, [])
 
   const clearInteractiveToolIfMatched = useCallback((seq: number, subSeq: number) => {
-    if (interactiveTimerRef.current) {
-      clearTimeout(interactiveTimerRef.current)
-      interactiveTimerRef.current = null
+    const key = buildToolKey(seq, subSeq)
+    const timer = interactiveTimersRef.current.get(key)
+    if (timer) {
+      clearTimeout(timer)
+      interactiveTimersRef.current.delete(key)
     }
+    startedStreamKeysRef.current.delete(key)
 
-    setInteractiveTool((prev) => {
-      if (prev && prev.seq === seq && prev.subSeq === subSeq) {
-        return null
-      }
-      return prev
-    })
+    setInteractiveTools((prev) => prev.filter((item) => item.seq !== seq || item.subSeq !== subSeq))
   }, [])
 
   const updateInteractiveToolNameIfMatched = useCallback((seq: number, subSeq: number, toolName?: string) => {
@@ -99,12 +102,12 @@ export function useInteractiveTerminalTool({
       return
     }
 
-    setInteractiveTool((prev) => {
-      if (prev && prev.seq === seq && prev.subSeq === subSeq) {
-        return { ...prev, toolName }
+    setInteractiveTools((prev) => prev.map((item) => {
+      if (item.seq === seq && item.subSeq === subSeq) {
+        return { ...item, toolName }
       }
-      return prev
-    })
+      return item
+    }))
   }, [])
 
   const scheduleInteractiveToolConfirmation = useCallback(
@@ -113,71 +116,67 @@ export function useInteractiveTerminalTool({
         return
       }
 
-      const current = interactiveToolRef.current
-      if (current && current.seq === seq && current.subSeq === subSeq && current.toolName === toolName) {
+      const key = buildToolKey(seq, subSeq)
+      const existing = interactiveToolsRef.current.find((item) => item.seq === seq && item.subSeq === subSeq)
+      if (!existing) {
+        setInteractiveTools((prev) => ([
+          ...prev,
+          {
+            seq,
+            subSeq,
+            toolName,
+            startTime: Date.now(),
+            isConfirmed: false,
+          },
+        ]))
+        clearTerminalStreamEvent()
+      }
+
+      if (interactiveTimersRef.current.has(key)) {
         return
       }
 
-      if (interactiveTimerRef.current) {
-        clearTimeout(interactiveTimerRef.current)
-        interactiveTimerRef.current = null
-      }
-
-      setInteractiveTool({
-        seq,
-        subSeq,
-        toolName,
-        startTime: Date.now(),
-        isConfirmed: false,
-      })
-      clearTerminalStreamEvent()
-
-      interactiveTimerRef.current = setTimeout(() => {
-        interactiveTimerRef.current = null
-        setInteractiveTool((prev) => {
-          if (!prev || prev.seq !== seq || prev.subSeq !== subSeq) {
-            return prev
+      const timer = setTimeout(() => {
+        interactiveTimersRef.current.delete(key)
+        setInteractiveTools((prev) => prev.flatMap((item) => {
+          if (item.seq !== seq || item.subSeq !== subSeq) {
+            return [item]
           }
           if (!isInteractiveToolStillRunning(seq, subSeq, toolName)) {
-            return null
+            return []
           }
-          return { ...prev, isConfirmed: true }
-        })
+          return [{ ...item, isConfirmed: true }]
+        }))
       }, INTERACTIVE_TOOL_CONFIRM_MS)
+
+      interactiveTimersRef.current.set(key, timer)
     },
     [clearTerminalStreamEvent, isInteractiveToolStillRunning],
   )
 
-  const interactiveToolSnapshotOutput = useMemo(() => {
-    if (!interactiveTool) {
-      return ''
-    }
-
-    const targetMsg = messages.find((m) => m.id === `assistant-${interactiveTool.seq}`)
+  const getInteractiveToolSnapshotOutput = useCallback((seq: number, subSeq: number): string => {
+    const targetMsg = messages.find((m) => m.id === `assistant-${seq}`)
     if (!targetMsg) {
       return ''
     }
 
     const fragment = targetMsg.fragments.find(
       (f): f is { type: 'tool'; subSeq: number; tool: ToolExecution } =>
-        f.type === 'tool' && f.subSeq === interactiveTool.subSeq,
+        f.type === 'tool' && f.subSeq === subSeq,
     )
     return fragment?.tool.streamOutput || ''
-  }, [messages, interactiveTool])
+  }, [messages])
 
   useEffect(() => {
     if (!currentSessionId) {
       return
     }
 
-    const candidate = (() => {
+    const candidates = (() => {
+      const found: Array<{ seq: number; subSeq: number; toolName: string }> = []
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const message = messages[i]
         if (message.role !== 'assistant') {
-          continue
-        }
-
-        if (message.isStreaming !== true) {
           continue
         }
 
@@ -200,56 +199,76 @@ export function useInteractiveTerminalTool({
             continue
           }
 
-          return {
+          found.push({
             seq,
             subSeq: fragment.subSeq,
             toolName: fragment.tool.name,
-          }
+          })
         }
       }
 
-      return null
+      return found
     })()
 
-    if (!candidate) {
-      setInteractiveTool((prev) => {
-        if (!prev || !isTerminalInteractiveTool(prev.toolName)) {
-          return prev
-        }
-        return null
-      })
-      return
-    }
+    candidates.forEach((candidate) => {
+      scheduleInteractiveToolConfirmation(candidate.seq, candidate.subSeq, candidate.toolName)
+    })
 
-    scheduleInteractiveToolConfirmation(candidate.seq, candidate.subSeq, candidate.toolName)
+    const validKeys = new Set(candidates.map((item) => buildToolKey(item.seq, item.subSeq)))
+    setInteractiveTools((prev) => prev.filter((item) => validKeys.has(buildToolKey(item.seq, item.subSeq))))
+
+    interactiveTimersRef.current.forEach((timer, key) => {
+      if (!validKeys.has(key)) {
+        clearTimeout(timer)
+        interactiveTimersRef.current.delete(key)
+        startedStreamKeysRef.current.delete(key)
+      }
+    })
   }, [currentSessionId, messages, scheduleInteractiveToolConfirmation])
 
   useEffect(() => {
-    if (!interactiveTool?.isConfirmed || !currentSessionId) {
+    if (!currentSessionId) {
       return
     }
 
-    if (!isTerminalInteractiveTool(interactiveTool.toolName)) {
-      return
+    const activeKeys = new Set<string>()
+    for (const tool of interactiveTools) {
+      const key = buildToolKey(tool.seq, tool.subSeq)
+      activeKeys.add(key)
+      if (!tool.isConfirmed) {
+        continue
+      }
+      if (!isTerminalInteractiveTool(tool.toolName)) {
+        continue
+      }
+      if (startedStreamKeysRef.current.has(key)) {
+        continue
+      }
+
+      startToolStreaming(currentSessionId, tool.seq, tool.subSeq, {
+        emitTerminalEvents: true,
+      })
+      startedStreamKeysRef.current.add(key)
     }
 
-    startToolStreaming(currentSessionId, interactiveTool.seq, interactiveTool.subSeq, {
-      emitTerminalEvents: true,
+    startedStreamKeysRef.current.forEach((key) => {
+      if (!activeKeys.has(key)) {
+        startedStreamKeysRef.current.delete(key)
+      }
     })
-  }, [currentSessionId, interactiveTool, startToolStreaming])
+  }, [currentSessionId, interactiveTools, isTerminalInteractiveTool, startToolStreaming])
 
   useEffect(() => {
     return () => {
-      if (interactiveTimerRef.current) {
-        clearTimeout(interactiveTimerRef.current)
-      }
+      interactiveTimersRef.current.forEach((timer) => clearTimeout(timer))
+      interactiveTimersRef.current.clear()
+      startedStreamKeysRef.current.clear()
     }
   }, [])
 
   return {
-    interactiveTool,
-    interactiveToolRef,
-    interactiveToolSnapshotOutput,
+    interactiveTools,
+    getInteractiveToolSnapshotOutput,
     isTerminalInteractiveTool,
     scheduleInteractiveToolConfirmation,
     clearInteractiveToolIfMatched,

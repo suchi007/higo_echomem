@@ -72,19 +72,14 @@ export class ToolExecutionSessionStateService {
   finalizeExecution(
     params: {
       buffer: ToolExecutionSessionBuffer;
-      toolCallId: string;
-      currentToolController?: ToolExecutionSessionController;
+      toolSubSeq: number;
+      activeToolControllers: Map<number, ToolExecutionSessionController>;
     },
-  ): { currentToolController?: ToolExecutionSessionController } {
-    const { buffer, toolCallId, currentToolController } = params;
+  ): void {
+    const { buffer, toolSubSeq, activeToolControllers } = params;
 
     buffer.currentSectionType = null;
     buffer.currentSubSeq = null;
-
-    if (currentToolController?.callId === toolCallId) {
-      return { currentToolController: undefined };
-    }
-
-    return { currentToolController };
+    activeToolControllers.delete(toolSubSeq);
   }
 }

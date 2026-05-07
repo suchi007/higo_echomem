@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import { MessageService } from './message.service';
 import { AiService } from '../ai/ai.service';
 import { Session } from './entities/session.entity';
+import { EmbeddedSessionTool } from './entities/embedded-session-tool.entity';
 import { ToolRegistryService, registerBuiltinTools, ToolCall, ToolResult } from './tools';
 import { SshConnectionPoolService } from '../ssh/services/ssh-connection-pool.service';
 import {
@@ -23,6 +24,8 @@ import { SessionTitleService } from './session-title.service';
 import { SessionStreamFinalizerService } from './session-stream-finalizer.service';
 import {
   ToolExecutionCoordinatorService,
+  EmbeddedToolInvocationHubService,
+  EmbeddedSessionToolExecutorService,
   ToolExecutionRuntimeService,
   ToolExecutionSessionStateService,
   ToolInputDispatchService,
@@ -129,12 +132,12 @@ interface HandlerInstance {
   generatedTitle?: string;  // 生成的标题
   titlePromise?: Promise<void>;  // 标题生成 Promise，用于等待标题完成
   abortController: AbortController;  // 用于中止模型请求
-  currentToolController?: {  // ★ 当前正在执行的工具的控制器（用于交互式输入）
+  activeToolControllers: Map<number, {  // ★ 正在执行的工具控制器（按 subSeq 维护，支持并发输入）
     callId: string;
     subSeq: number;
     sendDynamicInput: (data: any) => void | Promise<void>;
     abort: () => void;
-  };
+  }>;
 }
 
 interface ContextTargetUpdateResultData {
@@ -145,15 +148,19 @@ interface ContextTargetUpdateResultData {
 @Injectable()
 export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AiHandlerService.name);
+  private readonly maxChunkHistorySize = 3000;
 
   // Handler 实例映射: key = `${sessionId}:${contextPath}:${seq}`
   private handlers = new Map<string, HandlerInstance>();
+  private readonly contextStartReservations = new Set<string>();
 
   constructor(
     private messageService: MessageService,
     private aiService: AiService,
     @InjectRepository(Session)
     private sessionRepository: Repository<Session>,
+    @InjectRepository(EmbeddedSessionTool)
+    private embeddedSessionToolRepository: Repository<EmbeddedSessionTool>,
     private toolRegistry: ToolRegistryService,
     private sshConnectionPool: SshConnectionPoolService,
     private readonly toolStreamHubService: ToolStreamHubService,
@@ -161,6 +168,8 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private readonly toolResultSettlementService: ToolResultSettlementService,
     private readonly toolMessageAssemblerService: ToolMessageAssemblerService,
     private readonly toolExecutionCoordinatorService: ToolExecutionCoordinatorService,
+    private readonly embeddedToolInvocationHubService: EmbeddedToolInvocationHubService,
+    private readonly embeddedSessionToolExecutorService: EmbeddedSessionToolExecutorService,
     private readonly toolExecutionRuntimeService: ToolExecutionRuntimeService,
     private readonly toolPolicyService: ToolPolicyService,
     private readonly toolExecutionSessionStateService: ToolExecutionSessionStateService,
@@ -185,6 +194,50 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this,
     );
     this.logger.log(`Registered ${this.toolRegistry.getNames().length} builtin tools: ${this.toolRegistry.getNames().join(', ')}`);
+  }
+
+  private async syncSessionScopedTools(sessionId: string): Promise<void> {
+    const records = await this.embeddedSessionToolRepository.find({
+      where: { sessionId },
+      order: { createdAt: 'ASC' },
+    });
+
+    if (records.length === 0) {
+      this.toolRegistry.clearSessionTools(sessionId);
+      return;
+    }
+
+    this.toolRegistry.replaceSessionTools(
+      sessionId,
+      records.map((record) => {
+        const schema = (record.inputSchema as Record<string, unknown> | null) ?? null;
+        const properties =
+          schema && typeof schema.properties === 'object' && schema.properties !== null
+            ? (schema.properties as Record<string, any>)
+            : (schema as Record<string, any>) || {};
+        const required =
+          schema && Array.isArray((schema as any).required)
+            ? ((schema as any).required as string[])
+            : undefined;
+
+        return {
+        definition: {
+          type: 'function' as const,
+          function: {
+            name: record.toolName,
+            description: record.description,
+            parameters: {
+              type: 'object' as const,
+              properties,
+              required,
+            },
+            group: `embedded_session_tool:${record.toolName}`,
+          },
+        },
+        executor: this.embeddedSessionToolExecutorService.createExecutor(record.toolName),
+      };
+    }),
+    );
   }
 
   onModuleDestroy() {
@@ -237,6 +290,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       chunkHistory: [],  // 初始化空的历史记录
       userContent,  // 保存用户消息内容用于标题总结
       abortController: new AbortController(),  // 创建中止控制器
+      activeToolControllers: new Map(),
     };
 
     this.handlers.set(handlerKey, handler);
@@ -281,6 +335,25 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     }
 
     return false;
+  }
+
+  tryReserveContextStart(sessionId: string, contextPath: string): boolean {
+    const reserveKey = `${sessionId}:${contextPath}`;
+    if (this.contextStartReservations.has(reserveKey)) {
+      return false;
+    }
+
+    if (this.isContextProcessing(sessionId, contextPath)) {
+      return false;
+    }
+
+    this.contextStartReservations.add(reserveKey);
+    return true;
+  }
+
+  releaseContextStartReservation(sessionId: string, contextPath: string): void {
+    const reserveKey = `${sessionId}:${contextPath}`;
+    this.contextStartReservations.delete(reserveKey);
   }
 
   /**
@@ -403,8 +476,9 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           break;
         }
         
-        // 获取可用工具
-        const tools = this.toolRegistry.getDefinitions();
+        // 获取可用工具（内建 + 当前 session 临时工具）
+        await this.syncSessionScopedTools(sessionId);
+        const tools = this.toolRegistry.getDefinitions(sessionId);
 
         // 调用 AI 服务
         const stream = await this.aiService.chatCompletionStream(
@@ -659,6 +733,19 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
 
     if (!previousArgsReady && currentArgsReady) {
       if (toolCallId) {
+        const toolDefinition = this.toolRegistry.getDefinition(toolCall.function.name, sessionId);
+        if (toolDefinition?.function.group?.startsWith('embedded_session_tool:')) {
+          this.embeddedToolInvocationHubService.publish({
+            session_id: sessionId,
+            context_path: contextPath,
+            seq,
+            sub_seq: upsertResult.subSeq,
+            call_id: toolCallId,
+            tool_name: toolCall.function.name,
+            args: this.parseToolArguments(fullArgs) || {},
+          });
+        }
+
         this.toolStreamHubService.ensureStream({
           sessionId,
           contextPath,
@@ -695,6 +782,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this.sendUpdateEvent(handler, upsertResult.subSeq, {
         toolargs: fullArgs,
         argsReady: true,
+        tool_call_id: toolCallId,
       });
     }
   }
@@ -765,54 +853,96 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         (subSeq, data) => this.sendUpdateEvent(handler, subSeq, data),
       );
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error(
-        `[executeToolAndUpdateSection] Runtime execution preparation failed: ${error instanceof Error ? error.message : String(error)}`,
+        `[executeToolAndUpdateSection] Runtime execution preparation failed: ${errorMessage}`,
       );
+      await this.persistToolFailure(handler, toolSubSeq, toolCallId, errorMessage, 0);
       return;
     }
 
-    // ★ 如果工具有控制器（支持交互式输入），立即保存到 handler
-    // 必须在 await resultPromise 之前保存，否则前端在收到 'running' 状态后发送输入会找不到控制器
-    const controllerBinding = this.toolExecutionSessionStateService.bindController({
-      toolCallId,
-      toolSubSeq,
-      controller: runtimeResult.controller,
-    });
-    if (controllerBinding) {
-      handler.currentToolController = controllerBinding;
-      this.logger.log(`[executeToolAndUpdateSection] Controller saved for tool (callId=${toolCallId}, subSeq=${toolSubSeq})`);
-    }
-
-    const result = await runtimeResult.result;
-
-    await this.maybeRefreshSessionTitleFromToolResult(handler, toolCall.function.name, result);
-
-    const settlement = await this.toolResultSettlementService.settle(
-      {
-        sessionId,
-        contextPath,
-        seq,
-        subSeq: toolSubSeq,
-        toolName: toolCall.function.name,
+    try {
+      // ★ 如果工具有控制器（支持交互式输入），立即保存到 handler
+      // 必须在 await resultPromise 之前保存，否则前端在收到 'running' 状态后发送输入会找不到控制器
+      const controllerBinding = this.toolExecutionSessionStateService.bindController({
         toolCallId,
-        result,
-        lastChunkIndex: buffer.chunkIndex,
-        shouldEmitGenericSnapshot: this.shouldEmitGenericToolViewSnapshot(toolCall.function.name),
-      },
-      (subSeq, data) => this.sendUpdateEvent(handler, subSeq, data),
-    );
+        toolSubSeq,
+        controller: runtimeResult.controller,
+      });
+      if (controllerBinding) {
+        handler.activeToolControllers.set(toolSubSeq, controllerBinding);
+        this.logger.log(`[executeToolAndUpdateSection] Controller saved for tool (callId=${toolCallId}, subSeq=${toolSubSeq})`);
+      }
 
-    buffer.toolResponses.set(toolCallId, settlement.serialized);
-    buffer.toolExecutionStates.set(toolSubSeq, settlement.newState);
+      const result = await runtimeResult.result;
 
-    this.logger.log(`[executeToolAndUpdateSection] Updated tool section subSeq=${toolSubSeq} with result (toolCallId=${toolCallId})`);
+      await this.maybeRefreshSessionTitleFromToolResult(handler, toolCall.function.name, result);
 
-    const finalized = this.toolExecutionSessionStateService.finalizeExecution({
-      buffer,
-      toolCallId,
-      currentToolController: handler.currentToolController,
+      const settlement = await this.toolResultSettlementService.settle(
+        {
+          sessionId,
+          contextPath,
+          seq,
+          subSeq: toolSubSeq,
+          toolName: toolCall.function.name,
+          toolCallId,
+          result,
+          lastChunkIndex: buffer.chunkIndex,
+          shouldEmitGenericSnapshot: this.shouldEmitGenericToolViewSnapshot(toolCall.function.name),
+        },
+        (subSeq, data) => this.sendUpdateEvent(handler, subSeq, data),
+      );
+
+      buffer.toolResponses.set(toolCallId, settlement.serialized);
+      buffer.toolExecutionStates.set(toolSubSeq, settlement.newState);
+
+      this.logger.log(`[executeToolAndUpdateSection] Updated tool section subSeq=${toolSubSeq} with result (toolCallId=${toolCallId})`);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `[executeToolAndUpdateSection] Tool execution failed: ${errorMessage}`,
+      );
+      await this.persistToolFailure(handler, toolSubSeq, toolCallId, errorMessage);
+    } finally {
+      this.toolExecutionSessionStateService.finalizeExecution({
+        buffer,
+        toolSubSeq,
+        activeToolControllers: handler.activeToolControllers,
+      });
+    }
+  }
+
+  private async persistToolFailure(
+    handler: HandlerInstance,
+    toolSubSeq: number,
+    toolCallId: string,
+    errorMessage: string,
+    executionTime: number = 0,
+  ): Promise<void> {
+    const { buffer, sessionId, seq, contextPath } = handler;
+    const fallbackRsp = { error: errorMessage };
+
+    await this.messageService.updateSectionContent(sessionId, seq, contextPath, toolSubSeq, {
+      toolrsp: JSON.stringify(fallbackRsp),
+      toolExecutionState: 'error',
+      error: errorMessage,
+      completed: true,
+      lastChunkIndex: buffer.chunkIndex,
     });
-    handler.currentToolController = finalized.currentToolController;
+
+    this.sendUpdateEvent(handler, toolSubSeq, {
+      toolrsp: JSON.stringify(fallbackRsp),
+      tool_execution_state: 'error',
+      error: errorMessage,
+      completed: true,
+    });
+
+    buffer.toolResponses.set(toolCallId, JSON.stringify({
+      success: false,
+      error: errorMessage,
+      executionTime,
+    }));
+    buffer.toolExecutionStates.set(toolSubSeq, 'error');
   }
 
   private async maybeRefreshSessionTitleFromToolResult(
@@ -852,8 +982,15 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     };
 
     handler.subscribers.forEach((cb) => cb(chunk));
-    handler.chunkHistory.push(chunk);
+    this.pushChunkHistory(handler, chunk);
     handler.buffer.chunkIndex++;
+  }
+
+  private pushChunkHistory(handler: HandlerInstance, chunk: StreamChunk): void {
+    handler.chunkHistory.push(chunk);
+    if (handler.chunkHistory.length > this.maxChunkHistorySize) {
+      handler.chunkHistory.splice(0, handler.chunkHistory.length - this.maxChunkHistorySize);
+    }
   }
 
   /**
@@ -896,7 +1033,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     };
 
     handler.subscribers.forEach(cb => cb(chunk));
-    handler.chunkHistory.push(chunk);
+    this.pushChunkHistory(handler, chunk);
     handler.buffer.chunkIndex++;
     this.logger.log(`[sendCreateEvent] Sent: subSeq=${subSeq}, type=${type}, chunkIndex=${handler.buffer.chunkIndex}`);
   }
@@ -925,7 +1062,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     };
 
     handler.subscribers.forEach(cb => cb(chunk));
-    handler.chunkHistory.push(chunk);
+    this.pushChunkHistory(handler, chunk);
     handler.buffer.chunkIndex++;
   }
 
@@ -939,6 +1076,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       completed?: boolean;
       toolargs?: string;
       argsReady?: boolean;
+      tool_call_id?: string;
       toolrsp?: string;
       tool_execution_state?: 'wait' | 'running' | 'error' | 'completed';
       error?: string;
@@ -954,7 +1092,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     };
 
     handler.subscribers.forEach(cb => cb(chunk));
-    handler.chunkHistory.push(chunk);
+    this.pushChunkHistory(handler, chunk);
     handler.buffer.chunkIndex++;
     this.logger.log(`[sendUpdateEvent] Sent: subSeq=${subSeq}, completed=${data.completed || false}, chunkIndex=${handler.buffer.chunkIndex}`);
   }
@@ -1015,7 +1153,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
 
   private buildExecutionKeysForTool(handler: HandlerInstance, tool: ToolCall): string[] {
     const toolName = tool.function.name;
-    const definition = this.toolRegistry.getDefinition(toolName);
+    const definition = this.toolRegistry.getDefinition(toolName, handler.sessionId);
     const groupName = definition?.function.group || 'default';
     const fallbackGroupKey = `group:${handler.sessionId}:${handler.contextPath}:${groupName}`;
     const parsedArgs = this.parseToolArguments(tool.function.arguments);
@@ -1088,6 +1226,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         });
       },
       executeTool: async (tool, callId) => this.executeToolAndUpdateSection(handler, tool, callId),
+      getExecutionKeys: (tool) => this.buildExecutionKeysForTool(handler, tool),
       resolveToolResult: (callId, toolResponses) =>
         this.toolMessageAssemblerService.resolveToolResult(callId, toolResponses),
     });
@@ -1172,13 +1311,13 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     // 1. 设置停止标志（让 processAiStream 优雅退出）
     handler.stopped = true;
 
-    // 1.1 如果当前有交互式工具控制器，直接中止工具等待状态
-    if (handler.currentToolController) {
+    // 1.1 中止所有活跃工具控制器，避免并发工具遗漏 abort。
+    for (const controller of handler.activeToolControllers.values()) {
       try {
-        handler.currentToolController.abort();
+        controller.abort();
       } catch (error) {
         this.logger.warn(
-          `Failed to abort current tool controller for ${handlerKey}: ${
+          `Failed to abort tool controller for ${handlerKey}: ${
             (error as Error)?.message || String(error)
           }`,
         );

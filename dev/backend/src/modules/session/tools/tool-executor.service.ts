@@ -69,7 +69,7 @@ export class ToolExecutorService {
     const name = fn.name;
 
     // 获取工具定义
-    const toolDef = this.registry.getDefinition(name);
+    const toolDef = this.registry.getDefinition(name, context.sessionId);
     if (!toolDef) {
       const error: ToolResult = {
         success: false,
@@ -91,7 +91,7 @@ export class ToolExecutorService {
     }, groupName, null);
 
     // 查找执行器
-    const executor = this.registry.getExecutor(name);
+    const executor = this.registry.getExecutor(name, context.sessionId);
     if (!executor) {
       const error: ToolResult = {
         success: false,

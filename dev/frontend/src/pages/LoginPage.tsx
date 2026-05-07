@@ -13,7 +13,7 @@ import {
   Alert,
   CircularProgress,
 } from '@mui/material'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import Visibility from '@mui/icons-material/Visibility'
 import VisibilityOff from '@mui/icons-material/VisibilityOff'
 import ArrowBack from '@mui/icons-material/ArrowBack'
@@ -21,6 +21,7 @@ import { useAuth } from '../contexts/AuthContext'
 
 function LoginPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { login, error, clearError, isLoading } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
   const [username, setUsername] = useState('')
@@ -45,7 +46,7 @@ function LoginPage() {
 
     try {
       await login({ username, password })
-      navigate(redirectTarget)
+      navigate(redirectTarget, { replace: true })
     } catch {
       // 错误已在 AuthContext 中处理
     }

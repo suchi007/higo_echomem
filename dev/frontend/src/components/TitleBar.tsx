@@ -3,11 +3,15 @@ import { Box, IconButton, Typography } from '@mui/material'
 import MenuOpen from '@mui/icons-material/MenuOpen'
 import ChevronRight from '@mui/icons-material/ChevronRight'
 import ChevronLeft from '@mui/icons-material/ChevronLeft'
+import ArrowBack from '@mui/icons-material/ArrowBack'
 
 type RightSidebarMode = 'closed' | 'level1' | 'level2'
 
 interface TitleBarProps {
   title: string
+  contextPath?: string
+  onResetContextPath?: () => void
+  hideLeftToggle?: boolean
   leftSidebarOpen: boolean
   leftSidebarFloating: boolean
   rightSidebarMode: RightSidebarMode
@@ -20,6 +24,9 @@ interface TitleBarProps {
 
 function TitleBar({
   title,
+  contextPath,
+  onResetContextPath,
+  hideLeftToggle = false,
   leftSidebarOpen,
   leftSidebarFloating,
   rightSidebarMode,
@@ -29,6 +36,8 @@ function TitleBar({
   onExpandRightSidebar,
   onCollapseRightSidebar,
 }: TitleBarProps) {
+  const showContextPath = Boolean(contextPath && contextPath !== '/')
+
   return (
     <Box
       sx={{
@@ -44,21 +53,83 @@ function TitleBar({
         boxSizing: 'border-box',
       }}
     >
-      <IconButton
-        onClick={onToggleLeftSidebar}
-        sx={{
-          color: 'text.secondary',
-          transform: leftSidebarOpen ? 'none' : 'rotate(180deg)',
-          transition: 'transform 0.2s',
-        }}
-        title={leftSidebarFloating ? '左栏当前为悬浮模式，可临时展开' : '展开/收起左侧栏'}
-      >
-        <MenuOpen />
-      </IconButton>
+      {hideLeftToggle ? (
+        <Box sx={{ width: 40, height: 40, flexShrink: 0 }} />
+      ) : (
+        <IconButton
+          onClick={onToggleLeftSidebar}
+          sx={{
+            color: 'text.secondary',
+            transform: leftSidebarOpen ? 'none' : 'rotate(180deg)',
+            transition: 'transform 0.2s',
+          }}
+          title={leftSidebarFloating ? '左栏当前为悬浮模式，可临时展开' : '展开/收起左侧栏'}
+        >
+          <MenuOpen />
+        </IconButton>
+      )}
 
-      <Typography variant="h6" sx={{ fontWeight: 500, color: '#21005D' }}>
-        {title}
-      </Typography>
+      <Box sx={{ flex: 1, minWidth: 0, px: 2, textAlign: 'center' }}>
+        <Typography
+          variant="h6"
+          sx={{
+            fontWeight: 500,
+            color: '#21005D',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+          title={title}
+        >
+          {title}
+        </Typography>
+        {showContextPath && (
+          <Box
+            sx={{
+              mt: 0.25,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 0.75,
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              variant="caption"
+              sx={{
+                color: 'text.secondary',
+                maxWidth: 320,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={contextPath}
+            >
+              {contextPath}
+            </Typography>
+            <IconButton
+              size="small"
+              onClick={onResetContextPath}
+              title="回到根路径"
+              sx={{
+                width: 22,
+                height: 22,
+                color: 'text.secondary',
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: 1,
+                '&:hover': {
+                  color: '#21005D',
+                  borderColor: '#6750A4',
+                  backgroundColor: 'rgba(103, 80, 164, 0.08)',
+                },
+              }}
+            >
+              <ArrowBack sx={{ fontSize: 14 }} />
+            </IconButton>
+          </Box>
+        )}
+      </Box>
 
       {canSecondExpand ? (
         <Box

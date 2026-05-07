@@ -7,9 +7,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Session } from './entities/session.entity';
 import { CreateSessionDto } from './dto/create-session.dto';
+import { UpsertEmbeddedSessionDto } from './dto/upsert-embedded-session.dto';
+import { RegisterEmbeddedSessionToolDto } from './dto/register-embedded-session-tool.dto';
+import { ReportEmbeddedToolResultDto } from './dto/report-embedded-tool-result.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { SshEnvironment } from '../ssh/entities/ssh-environment.entity';
+import { EmbeddedSessionTool } from './entities/embedded-session-tool.entity';
+import { EmbeddedSessionToolCallResult } from './entities/embedded-session-tool-call-result.entity';
 
 @Injectable()
 export class SessionService {
@@ -21,6 +26,10 @@ export class SessionService {
     private sessionRepository: Repository<Session>,
     @InjectRepository(SshEnvironment)
     private sshEnvironmentRepository: Repository<SshEnvironment>,
+    @InjectRepository(EmbeddedSessionTool)
+    private embeddedSessionToolRepository: Repository<EmbeddedSessionTool>,
+    @InjectRepository(EmbeddedSessionToolCallResult)
+    private embeddedSessionToolCallResultRepository: Repository<EmbeddedSessionToolCallResult>,
   ) {}
 
   async findAll(
@@ -74,10 +83,139 @@ export class SessionService {
       title: createDto.title || '新会话',
       sshEnvironmentId: createDto.sshEnvironmentId,
       workDirectory: createDto.workDirectory,
+      sessionType: 'normal',
+      readonlyInMain: false,
+      embedMetadata: null,
       userId,
     });
 
     return this.sessionRepository.save(session);
+  }
+
+  async upsertEmbedded(userId: string, upsertDto: UpsertEmbeddedSessionDto): Promise<{
+    session: Session;
+    mode: 'existing' | 'created';
+  }> {
+    const existing = await this.sessionRepository.findOne({
+      where: {
+        userId,
+        sessionType: 'embedded',
+        embedSource: upsertDto.embedSource,
+        externalSessionKey: upsertDto.externalSessionKey,
+      },
+    });
+
+    if (existing) {
+      let changed = false;
+
+      if (upsertDto.title && upsertDto.title !== existing.title) {
+        existing.title = upsertDto.title;
+        changed = true;
+      }
+
+      if (upsertDto.metadata !== undefined) {
+        existing.embedMetadata = upsertDto.metadata;
+        changed = true;
+      }
+
+      if (changed) {
+        await this.sessionRepository.save(existing);
+      }
+
+      return { session: existing, mode: 'existing' };
+    }
+
+    const count = await this.sessionRepository.count({ where: { userId } });
+    if (count >= this.MAX_SESSIONS) {
+      throw new BadRequestException(
+        `会话数量已达上限（${this.MAX_SESSIONS}个），请删除部分会话后再创建`,
+      );
+    }
+
+    const session = this.sessionRepository.create({
+      title: upsertDto.title || '嵌入式会话',
+      sessionType: 'embedded',
+      embedSource: upsertDto.embedSource,
+      externalSessionKey: upsertDto.externalSessionKey,
+      readonlyInMain: true,
+      embedMetadata: upsertDto.metadata ?? null,
+      userId,
+    });
+
+    return {
+      session: await this.sessionRepository.save(session),
+      mode: 'created',
+    };
+  }
+
+  async registerEmbeddedTool(
+    userId: string,
+    sessionId: string,
+    dto: RegisterEmbeddedSessionToolDto,
+  ): Promise<EmbeddedSessionTool> {
+    const session = await this.findOne(userId, sessionId);
+    if (session.sessionType !== 'embedded') {
+      throw new BadRequestException('仅嵌入式会话支持注册会话工具');
+    }
+
+    const existing = await this.embeddedSessionToolRepository.findOne({
+      where: { sessionId, toolName: dto.name },
+    });
+
+    if (existing) {
+      existing.description = dto.description;
+      existing.inputSchema = dto.inputSchema ?? null;
+      return this.embeddedSessionToolRepository.save(existing);
+    }
+
+    const created = this.embeddedSessionToolRepository.create({
+      sessionId,
+      toolName: dto.name,
+      description: dto.description,
+      inputSchema: dto.inputSchema ?? null,
+    });
+    return this.embeddedSessionToolRepository.save(created);
+  }
+
+  async unregisterEmbeddedTool(userId: string, sessionId: string, toolName: string): Promise<void> {
+    const session = await this.findOne(userId, sessionId);
+    if (session.sessionType !== 'embedded') {
+      throw new BadRequestException('仅嵌入式会话支持移除会话工具');
+    }
+
+    await this.embeddedSessionToolRepository.delete({ sessionId, toolName });
+  }
+
+  async reportEmbeddedToolResult(
+    userId: string,
+    sessionId: string,
+    dto: ReportEmbeddedToolResultDto,
+  ): Promise<EmbeddedSessionToolCallResult> {
+    const session = await this.findOne(userId, sessionId);
+    if (session.sessionType !== 'embedded') {
+      throw new BadRequestException('仅嵌入式会话支持工具结果回传');
+    }
+
+    const errorMessage = dto.errorMessage ?? dto.error?.message ?? null;
+    const existing = await this.embeddedSessionToolCallResultRepository.findOne({
+      where: { sessionId, callId: dto.callId },
+    });
+
+    if (existing) {
+      existing.ok = dto.ok;
+      existing.resultPayload = dto.result;
+      existing.errorMessage = errorMessage;
+      return this.embeddedSessionToolCallResultRepository.save(existing);
+    }
+
+    const created = this.embeddedSessionToolCallResultRepository.create({
+      sessionId,
+      callId: dto.callId,
+      ok: dto.ok,
+      resultPayload: dto.result,
+      errorMessage,
+    });
+    return this.embeddedSessionToolCallResultRepository.save(created);
   }
 
   async update(

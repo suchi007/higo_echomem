@@ -51,15 +51,6 @@ export class SendMessageDto {
   limit?: number;
 
   @ApiPropertyOptional({
-    description: '目标上下文路径，默认 "/"（主上下文）。支持通配符：/* 所有上下文，/sub-agent/* 该路径及其子上下文',
-    example: '/',
-    default: '/',
-  })
-  @IsString()
-  @IsOptional()
-  contextPath?: string;
-
-  @ApiPropertyOptional({
     description: '客户端环境上下文，仅发送消息时生效，用于模型推理增强，不会写入 usermsg',
     example: {
       timezone: 'Asia/Shanghai',

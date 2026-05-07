@@ -5,6 +5,7 @@ import type { DisplayMessage } from '../../../types/message'
 
 interface UseSessionControlsParams {
   currentSessionId?: string
+  activeContextPath: string
   streamingSeq: number | null
   isStopping: boolean
   abortControllerRef: React.MutableRefObject<(() => void) | null>
@@ -17,10 +18,12 @@ interface UseSessionControlsParams {
   setLoading: React.Dispatch<React.SetStateAction<boolean>>
   setIsStopping: React.Dispatch<React.SetStateAction<boolean>>
   setError: React.Dispatch<React.SetStateAction<{ message: string; detail?: string } | null>>
+  onBeforeStopSeq?: (seq: number) => void
 }
 
 export function useSessionControls({
   currentSessionId,
+  activeContextPath,
   streamingSeq,
   isStopping,
   abortControllerRef,
@@ -33,11 +36,14 @@ export function useSessionControls({
   setLoading,
   setIsStopping,
   setError,
+  onBeforeStopSeq,
 }: UseSessionControlsParams) {
   const [creatingSession, setCreatingSession] = useState(false)
 
   const handleStop = useCallback(async () => {
     if (!streamingSeq || !currentSessionId || isStopping) return
+
+    onBeforeStopSeq?.(streamingSeq)
 
     abortActiveUpload()
     setIsStopping(true)
@@ -64,6 +70,25 @@ export function useSessionControls({
 
       newMessages[lastAssistantIndex] = {
         ...newMessages[lastAssistantIndex],
+        fragments: newMessages[lastAssistantIndex].fragments.map((fragment) => {
+          if (fragment.type !== 'tool') {
+            return fragment
+          }
+
+          if (fragment.tool.status !== 'running' || fragment.tool.completed === true) {
+            return fragment
+          }
+
+          return {
+            ...fragment,
+            tool: {
+              ...fragment.tool,
+              status: 'error',
+              error: fragment.tool.error || 'Tool execution stopped by user',
+              completed: true,
+            },
+          }
+        }),
         isStreaming: false,
         stopReason: 'stop',
       }
@@ -72,7 +97,7 @@ export function useSessionControls({
     })
 
     try {
-      await stopStreaming(currentSessionId, '/', streamingSeq)
+      await stopStreaming(currentSessionId, activeContextPath, streamingSeq)
     } catch (err) {
       console.warn('停止流式 API 调用失败:', err)
     } finally {
@@ -83,6 +108,7 @@ export function useSessionControls({
     abortControllerRef,
     clearAllToolStreams,
     currentSessionId,
+    activeContextPath,
     isStopping,
     resetInteractiveTool,
     setIsStopping,
@@ -90,6 +116,7 @@ export function useSessionControls({
     setMessages,
     setStreamingSeq,
     streamingSeq,
+    onBeforeStopSeq,
   ])
 
   const handleCreateSession = useCallback(async () => {

@@ -23,6 +23,8 @@ function validateRequiredEnvOrExit(): void {
 async function bootstrap() {
   validateRequiredEnvOrExit();
 
+  const frontendBuildVersion = (process.env.FE_BUILD_VERSION || process.env.VITE_APP_VERSION || 'dev').trim() || 'dev';
+
   const app = await NestFactory.create(AppModule, {
     rawBody: true,
   });
@@ -33,6 +35,11 @@ async function bootstrap() {
   app.use((req: Request, res: Response, next: NextFunction) =>
     accessMappingGatewayMiddleware.use(req, res, next),
   );
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-FE-Version', frontendBuildVersion);
+    next();
+  });
 
   const rawServer = app.getHttpServer() as {
     on: (
@@ -65,6 +72,7 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
+    exposedHeaders: ['X-FE-Version'],
   });
 
   // 全局验证管道

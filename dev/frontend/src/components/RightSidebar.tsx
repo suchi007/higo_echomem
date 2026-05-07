@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   Box,
   Collapse,
@@ -9,6 +9,7 @@ import {
   Avatar,
   List,
   ListItem,
+  ListItemButton,
   ListItemText,
   Paper,
   IconButton,
@@ -16,21 +17,28 @@ import {
   Divider,
 } from '@mui/material'
 import Person from '@mui/icons-material/Person'
-import Folder from '@mui/icons-material/Folder'
-import Terminal from '@mui/icons-material/Terminal'
-import Language from '@mui/icons-material/Language'
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong'
+import AccountTree from '@mui/icons-material/AccountTree'
 import Close from '@mui/icons-material/Close'
 import Logout from '@mui/icons-material/Logout'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import type { RightPanelTab } from '../types'
 import type { MessageFocus } from '../types/message'
+import type { SessionContextPathItem } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { FocusPanel } from './FocusPanel'
 
 const DRAWER_WIDTH = 320
+
+interface SessionContextPanelState {
+  sessionId?: string
+  activeContextPath: string
+  defaultContextPath: string
+  items: SessionContextPathItem[]
+  loading: boolean
+}
 
 interface RightSidebarProps {
   open: boolean
@@ -53,19 +61,48 @@ function RightSidebar({
 }: RightSidebarProps) {
   const drawerWidth = width ?? DRAWER_WIDTH
   const [focusMaximized, setFocusMaximized] = useState(false)
+  const [contextState, setContextState] = useState<SessionContextPanelState>({
+    sessionId: undefined,
+    activeContextPath: '/',
+    defaultContextPath: '/',
+    items: [],
+    loading: false,
+  })
+
+  useEffect(() => {
+    const handleContextStateChanged = (event: Event) => {
+      const detail = (event as CustomEvent<SessionContextPanelState>).detail
+      if (!detail) return
+      setContextState(detail)
+    }
+
+    window.addEventListener('session:contextStateChanged', handleContextStateChanged)
+    return () => {
+      window.removeEventListener('session:contextStateChanged', handleContextStateChanged)
+    }
+  }, [])
+
+  const handleSelectContextPath = (contextPath: string) => {
+    window.dispatchEvent(
+      new CustomEvent('session:contextSelect', {
+        detail: { contextPath },
+      }),
+    )
+  }
 
   const renderPanel = () => {
     switch (activeTab) {
       case 'user':
         return <UserPanel />
-      case 'files':
-        return <FilesPanel />
-      case 'terminal':
-        return <TerminalPanel />
-      case 'mapping':
-        return <MappingPanel />
       case 'focus':
         return <FocusPanel focus={focus} compact={focusMaximized} />
+      case 'context':
+        return (
+          <ContextPathPanel
+            state={contextState}
+            onSelect={handleSelectContextPath}
+          />
+        )
       default:
         return null
     }
@@ -75,16 +112,12 @@ function RightSidebar({
     switch (activeTab) {
       case 'user':
         return '用户信息'
-      case 'files':
-        return '会话文件'
-      case 'terminal':
-        return '终端'
-      case 'mapping':
-        return '端口映射'
       case 'focus':
         return focusMaximized
           ? (focus?.title?.trim() || '聚焦')
           : '聚焦'
+      case 'context':
+        return '上下文'
       default:
         return '工具面板'
     }
@@ -171,41 +204,19 @@ function RightSidebar({
             }}
           />
           <Tab
-            value="files"
-            icon={<Folder sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          <Tab
-            value="terminal"
-            icon={<Terminal sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          <Tab
-            value="mapping"
-            icon={<Language sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          <Tab
             value="focus"
             icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
+          <Tab
+            value="context"
+            icon={<AccountTree sx={{ fontSize: 20 }} />}
             sx={{
               minHeight: 48,
               color: 'text.secondary',
@@ -253,6 +264,121 @@ function RightSidebar({
     >
       {drawerContent}
     </Drawer>
+  )
+}
+
+function ContextPathPanel({
+  state,
+  onSelect,
+}: {
+  state: SessionContextPanelState
+  onSelect: (contextPath: string) => void
+}) {
+  const sortedItems = useMemo(() => {
+    const items = [...(state.items || [])]
+    return items.sort((a, b) => a.contextPath.localeCompare(b.contextPath))
+  }, [state.items])
+
+  if (!state.sessionId) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        请选择一个会话后查看上下文。
+      </Typography>
+    )
+  }
+
+  if (state.loading) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        正在加载上下文...
+      </Typography>
+    )
+  }
+
+  if (sortedItems.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        当前会话暂无可用上下文。
+      </Typography>
+    )
+  }
+
+  return (
+    <Box>
+      <Typography variant="subtitle2" sx={{ mb: 1.5, color: '#21005D' }}>
+        当前路径：{state.activeContextPath}
+      </Typography>
+
+      <Paper
+        elevation={0}
+        sx={{
+          borderRadius: 2,
+          bgcolor: 'surface.main',
+          border: '1px solid',
+          borderColor: 'divider',
+          p: 0.75,
+        }}
+      >
+        <List dense disablePadding>
+          {sortedItems.map((item) => {
+            const depth = item.contextPath === '/' ? 0 : item.contextPath.split('/').filter(Boolean).length
+            const selected = item.contextPath === state.activeContextPath
+            let statusText = '空闲'
+            if (item.hasRunningHandler) {
+              statusText = '运行中'
+            } else if (item.latestStopReason === 'length') {
+              statusText = '空闲 · 长度受限'
+            } else if (item.latestStopReason === 'error') {
+              statusText = '空闲 · 错误'
+            }
+
+            const statusColor = item.hasRunningHandler
+              ? '#2E7D32'
+              : item.latestStopReason === 'error'
+                ? '#B3261E'
+                : 'text.secondary'
+
+            return (
+              <ListItem key={item.contextPath} disablePadding sx={{ mb: 0.5 }}>
+                <ListItemButton
+                  selected={selected}
+                  onClick={() => onSelect(item.contextPath)}
+                  sx={{
+                    borderRadius: 2,
+                    py: 1,
+                    pl: 1.5 + depth * 1.2,
+                    '&.Mui-selected': {
+                      backgroundColor: '#EADDFF',
+                      '&:hover': {
+                        backgroundColor: '#D0BCFF',
+                      },
+                    },
+                    '&:hover': {
+                      backgroundColor: 'rgba(103, 80, 164, 0.08)',
+                    },
+                  }}
+                >
+                  <ListItemText
+                    primary={item.contextPath}
+                    secondary={statusText}
+                    primaryTypographyProps={{
+                      fontSize: '0.875rem',
+                      fontWeight: selected ? 500 : 400,
+                      color: selected ? '#21005D' : 'text.primary',
+                      noWrap: true,
+                    }}
+                    secondaryTypographyProps={{
+                      fontSize: '0.75rem',
+                      color: statusColor,
+                    }}
+                  />
+                </ListItemButton>
+              </ListItem>
+            )
+          })}
+        </List>
+      </Paper>
+    </Box>
   )
 }
 
@@ -357,108 +483,6 @@ function UserPanel() {
         >
           退出登录
         </Button>
-      </Paper>
-    </Box>
-  )
-}
-
-function FilesPanel() {
-  const files = [
-    { name: 'main.ts', size: '2.4 KB' },
-    { name: 'config.json', size: '1.1 KB' },
-    { name: 'README.md', size: '3.2 KB' },
-  ]
-
-  return (
-    <Box>
-      <Typography variant="subtitle2" sx={{ mb: 2, color: '#21005D' }}>
-        会话文件
-      </Typography>
-      <Paper elevation={0} sx={{ borderRadius: 2, bgcolor: 'surface.main' }}>
-        <List dense>
-          {files.map((file, index) => (
-            <ListItem
-              key={index}
-              sx={{
-                borderBottom: index < files.length - 1 ? '1px solid' : 'none',
-                borderColor: 'divider',
-              }}
-            >
-              <ListItemText
-                primary={file.name}
-                secondary={file.size}
-                primaryTypographyProps={{ fontSize: '0.875rem' }}
-                secondaryTypographyProps={{ fontSize: '0.75rem' }}
-              />
-            </ListItem>
-          ))}
-        </List>
-      </Paper>
-    </Box>
-  )
-}
-
-function TerminalPanel() {
-  return (
-    <Box>
-      <Typography variant="subtitle2" sx={{ mb: 2, color: '#21005D' }}>
-        终端
-      </Typography>
-      <Paper
-        elevation={0}
-        sx={{
-          p: 2,
-          borderRadius: 2,
-          bgcolor: '#1e1e1e',
-          fontFamily: 'monospace',
-          fontSize: '0.875rem',
-          color: '#d4d4d4',
-          minHeight: 200,
-        }}
-      >
-        <Typography component="pre" sx={{ fontFamily: 'inherit', margin: 0 }}>
-          $ npm install{'\n'}
-          <span style={{ color: '#7ee787' }}>✓</span> 依赖安装完成{'\n'}
-          $ npm run dev{'\n'}
-          <span style={{ color: '#79c0ff' }}>➜</span> 服务启动于 http://localhost:3000{'\n'}
-          {'\n'}
-          Ready for commands...{'\n'}
-        </Typography>
-      </Paper>
-    </Box>
-  )
-}
-
-function MappingPanel() {
-  const mappings = [
-    { port: 3000, url: 'http://localhost:3000' },
-    { port: 8080, url: 'http://localhost:8080' },
-  ]
-
-  return (
-    <Box>
-      <Typography variant="subtitle2" sx={{ mb: 2, color: '#21005D' }}>
-        端口映射
-      </Typography>
-      <Paper elevation={0} sx={{ borderRadius: 2, bgcolor: 'surface.main' }}>
-        <List dense>
-          {mappings.map((mapping, index) => (
-            <ListItem
-              key={index}
-              sx={{
-                borderBottom: index < mappings.length - 1 ? '1px solid' : 'none',
-                borderColor: 'divider',
-              }}
-            >
-              <ListItemText
-                primary={`端口 ${mapping.port}`}
-                secondary={mapping.url}
-                primaryTypographyProps={{ fontSize: '0.875rem' }}
-                secondaryTypographyProps={{ fontSize: '0.75rem' }}
-              />
-            </ListItem>
-          ))}
-        </List>
       </Paper>
     </Box>
   )

@@ -37,18 +37,29 @@ export class MessageController {
     private sessionService: SessionService,
   ) {}
 
+  private parseContextPath(rawContextPath: string): string {
+    try {
+      const decoded = decodeURIComponent(rawContextPath);
+      return decoded.startsWith('/') ? decoded : `/${decoded}`;
+    } catch {
+      throw new BadRequestException('Invalid contextPath');
+    }
+  }
+
   /**
    * 获取/发送消息
    * 每条 message 记录代表一个对话轮次
    */
-  @Post(':sessionId/messages')
+  @Post(':sessionId/context-paths/:contextPath/messages')
   @ApiOperation({ summary: '获取/发送消息' })
   async sendMessage(
     @Param('sessionId') sessionId: string,
+    @Param('contextPath') contextPathRaw: string,
     @Body() sendMessageDto: SendMessageDto,
     @CurrentUser() user: User,
   ): Promise<{ code: number; data: SendMessageResult }> {
-    const { content, images, afterSeq, beforeSeq, limit = 20, contextPath = '/', clientContext } = sendMessageDto;
+    const contextPath = this.parseContextPath(contextPathRaw);
+    const { content, images, afterSeq, beforeSeq, limit = 20, clientContext } = sendMessageDto;
 
     // 参数互斥校验：afterSeq 与 beforeSeq 不能同时提供
     if (afterSeq !== undefined && beforeSeq !== undefined) {
@@ -231,18 +242,20 @@ export class MessageController {
   /**
    * 获取流式补充内容（SSE）
    */
-  @Sse(':sessionId/streaming')
+  @Sse(':sessionId/context-paths/:contextPath/streaming')
   @ApiOperation({ summary: '获取流式补充内容' })
   async getStreaming(
     @Param('sessionId') sessionId: string,
-    @Query('context_path') contextPath: string,
+    @Param('contextPath') contextPathRaw: string,
     @Query('seq') seqRaw: string,
     @Headers('last-event-id') lastEventIdRaw: string | undefined,
     @CurrentUser() user: User,
   ): Promise<Observable<MessageEvent>> {
-    if (!contextPath || !seqRaw) {
+    if (!contextPathRaw || !seqRaw) {
       throw new BadRequestException('Missing required query parameters');
     }
+
+    const contextPath = this.parseContextPath(contextPathRaw);
 
     if (lastEventIdRaw === undefined) {
       throw new BadRequestException('MISSING_LAST_EVENT_ID');
@@ -416,17 +429,19 @@ export class MessageController {
   /**
    * 停止流式输出
    */
-  @Post(':sessionId/stop-streaming')
+  @Post(':sessionId/context-paths/:contextPath/stop-streaming')
   @ApiOperation({ summary: '停止流式输出' })
   async stopStreaming(
     @Param('sessionId') sessionId: string,
+    @Param('contextPath') contextPathRaw: string,
     @Body() stopStreamingDto: StopStreamingDto,
     @CurrentUser() user: User,
   ): Promise<{ code: number; data: { success: boolean; message?: string } }> {
-    const { context_path, seq } = stopStreamingDto;
+    const { seq } = stopStreamingDto;
+    const contextPath = this.parseContextPath(contextPathRaw);
 
     // 检查 handler 是否存在
-    if (!this.aiHandlerService.hasHandler(sessionId, context_path, seq)) {
+    if (!this.aiHandlerService.hasHandler(sessionId, contextPath, seq)) {
       return {
         code: 0,
         data: {
@@ -437,11 +452,18 @@ export class MessageController {
     }
 
     // 停止 handler
-    const success = await this.aiHandlerService.stopHandler(sessionId, context_path, seq);
+    const success = await this.aiHandlerService.stopHandler(sessionId, contextPath, seq);
 
     if (success) {
+      await this.messageService.markActiveToolSectionsStoppedAsError(
+        sessionId,
+        seq,
+        contextPath,
+        'Tool execution stopped by user',
+      );
+
       // 释放上下文锁
-      this.sessionQueueService.releaseLock(sessionId, context_path);
+      this.sessionQueueService.releaseLock(sessionId, contextPath);
     }
 
     return {

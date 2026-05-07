@@ -1,5 +1,6 @@
 import { Box, CircularProgress, IconButton, Paper, Typography } from '@mui/material'
 import Stop from '@mui/icons-material/Stop'
+import Minimize from '@mui/icons-material/Minimize'
 import Terminal from '@mui/icons-material/Terminal'
 import { XTermTerminal } from './XTermTerminal'
 
@@ -16,6 +17,7 @@ interface TerminalInteractionPanelProps {
   onInput: (data: string) => void
   onResize: (size: { cols: number; rows: number }) => void
   onStop: () => void
+  onMinimize: () => void
   isStopping: boolean
 }
 
@@ -28,6 +30,7 @@ export function TerminalInteractionPanel({
   onInput,
   onResize,
   onStop,
+  onMinimize,
   isStopping,
 }: TerminalInteractionPanelProps) {
   if (!visible) {
@@ -65,18 +68,30 @@ export function TerminalInteractionPanel({
             (运行中 - 可输入)
           </Typography>
         </Box>
-        <IconButton
-          size="small"
-          onClick={onStop}
-          disabled={isStopping}
-          sx={{
-            color: '#888',
-            '&:hover': { color: '#fff' },
-            '&.Mui-disabled': { color: '#555' },
-          }}
-        >
-          {isStopping ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : <Stop sx={{ fontSize: 18 }} />}
-        </IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <IconButton
+            size="small"
+            onClick={onMinimize}
+            sx={{
+              color: '#888',
+              '&:hover': { color: '#fff' },
+            }}
+          >
+            <Minimize sx={{ fontSize: 18 }} />
+          </IconButton>
+          <IconButton
+            size="small"
+            onClick={onStop}
+            disabled={isStopping}
+            sx={{
+              color: '#888',
+              '&:hover': { color: '#fff' },
+              '&.Mui-disabled': { color: '#555' },
+            }}
+          >
+            {isStopping ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : <Stop sx={{ fontSize: 18 }} />}
+          </IconButton>
+        </Box>
       </Box>
 
       <XTermTerminal

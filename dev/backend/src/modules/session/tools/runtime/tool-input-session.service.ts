@@ -9,6 +9,7 @@ export interface ActiveToolController {
 }
 
 export interface ToolInputHandlerLike {
+  activeToolControllers?: Map<number, ActiveToolController>;
   currentToolController?: ActiveToolController;
 }
 
@@ -25,7 +26,7 @@ export class ToolInputSessionService {
   }): Promise<{ controller: ActiveToolController; toolName: string }> {
     const { handler, sessionId, contextPath, seq, subSeq } = params;
 
-    const controller = handler.currentToolController;
+    const controller = handler.activeToolControllers?.get(subSeq) || handler.currentToolController;
     if (!controller) {
       throw new ConflictException('TOOL_INPUT_UNSUPPORTED');
     }

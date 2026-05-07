@@ -85,6 +85,7 @@ function checkVersionAndReload(headers: Headers): void {
   versionRefreshTriggered = true
   window.location.reload()
 }
+
 export class ApiError extends Error {
   code: number
   data?: ErrorResponse['data']
@@ -287,6 +288,8 @@ async function doRefreshToken(): Promise<boolean> {
         body: JSON.stringify({}),
       })
 
+      checkVersionAndReload(response.headers)
+
       if (!response.ok) {
         throw new Error('刷新失败')
       }
@@ -450,6 +453,8 @@ async function requestWithRetry<T>(
       credentials: 'include',
     })
 
+    checkVersionAndReload(response.headers)
+
     // 对于 HTTP 401，尝试刷新 token（统一处理）
     if (response.status === 401) {
       // 避免在刷新 Token 的接口上无限循环
@@ -609,6 +614,8 @@ async function requestRawWithRetry(
       credentials: 'include',
     })
 
+    checkVersionAndReload(response.headers)
+
     if (response.status === 401 && retryCount === 0) {
       if (endpoint === '/auth/refresh') {
         throw new ApiError('登录已过期，请重新登录', 401)
@@ -718,6 +725,7 @@ export interface SSEOptions {
   onMessage: (data: unknown) => void
   onError?: (error: Error) => void
   onDone?: (stopReason?: 'stop' | 'length' | 'error') => void
+  shouldContinue?: () => boolean
   maxRetries?: number
   retryBaseDelayMs?: number
   retryMaxDelayMs?: number
@@ -746,8 +754,15 @@ export function requestSSE(
   const retryMaxDelayMs = options.retryMaxDelayMs ?? 8000
   const retryJitterRatio = options.retryJitterRatio ?? 0.3
 
-  const shouldRetry = (error: unknown): boolean => {
+  const canContinue = (): boolean => {
     if (closed || receivedDone) {
+      return false
+    }
+    return options.shouldContinue ? options.shouldContinue() : true
+  }
+
+  const shouldRetry = (error: unknown): boolean => {
+    if (!canContinue()) {
       return false
     }
 
@@ -769,7 +784,9 @@ export function requestSSE(
   }
 
   const connect = () => {
-    if (closed || receivedDone) {
+    if (!canContinue()) {
+      closed = true
+      activeController?.abort()
       return
     }
 
@@ -922,6 +939,11 @@ export function requestSSE(
         const delay = Math.max(100, Math.round(baseDelay * jitterFactor))
         attempt += 1
         setTimeout(() => {
+          if (!canContinue()) {
+            closed = true
+            activeController?.abort()
+            return
+          }
           connect()
         }, delay)
       })

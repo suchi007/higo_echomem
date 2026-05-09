@@ -1,6 +1,7 @@
 import { ToolDefinition, ToolExecutor, ToolContext, ToolExecutorResult, ToolViewSnapshotPayload } from '../tool.types';
 import { SshConnectionPoolService } from '../../../ssh/services/ssh-connection-pool.service';
 import { SSHConnection } from '../../../ssh/services/ssh-connection';
+import { SshCapabilityExecutionAuthService } from '../../../ssh/services/ssh-capability-execution-auth.service';
 
 /**
  * SSH执行参数接口
@@ -63,7 +64,7 @@ export const sshExecuteDefinition: ToolDefinition = {
   type: 'function',
   function: {
     name: 'ssh_execute',
-    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）',
+    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）。可通过 HIGO_CAP_HELP_URL（/v1/capabilities/help）查询平台能力（model.call 文本生成、focus.update 焦点更新、sub_agent.launch 子代理调用、sub_agent.status 状态查询、sub_agent.await 结果等待、sub_agent.query 内容查询）的列表、调用方式和样例。',
     parameters: {
       type: 'object',
       properties: {
@@ -112,12 +113,29 @@ export const sshExecuteDefinition: ToolDefinition = {
 
 // 模块级连接池服务引用（由index.ts初始化时注入）
 let connectionPoolRef: SshConnectionPoolService | null = null;
+let capabilityExecutionAuthRef: SshCapabilityExecutionAuthService | null = null;
 
 /**
  * 设置连接池服务引用
  */
 export function setSshConnectionPool(pool: SshConnectionPoolService): void {
   connectionPoolRef = pool;
+}
+
+export function setSshCapabilityExecutionAuthService(service: SshCapabilityExecutionAuthService | null): void {
+  capabilityExecutionAuthRef = service;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+
+function buildEnvPrefix(envVars: Record<string, string>): string {
+  const entries = Object.entries(envVars).filter(([, value]) => typeof value === 'string' && value.length > 0);
+  if (entries.length === 0) {
+    return '';
+  }
+  return `${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')} `;
 }
 
 /**
@@ -262,10 +280,30 @@ export const sshExecuteExecutor: ToolExecutor = (
     try {
       // 获取连接
       connectionRef = await connectionPoolRef.getConnection(envId, userId);
+      let commandToRun = fullCommand;
+      if (capabilityExecutionAuthRef) {
+        try {
+          const capabilityContext = await capabilityExecutionAuthRef.issueExecutionAuthContext({
+            sessionId: context.sessionId,
+            sshEnvironmentId: envId,
+            contextPath: context.contextPath,
+            userId,
+          });
+          commandToRun = `${buildEnvPrefix({
+            HIGO_CAP_BASE_URL: capabilityContext.baseUrl,
+            HIGO_CAP_AUTH_KEY: capabilityContext.authKey,
+            HIGO_CAP_HELP_URL: capabilityContext.helpUrl,
+            HIGO_CAP_TIMEOUT_MS: String(effectiveTimeout * 1000),
+            HIGO_CAP_ALLOWED_METHODS: capabilityContext.allowedMethods.join(','),
+          })}${commandToRun}`;
+        } catch {
+          // capability 注入失败时不阻断 ssh_execute 主路径
+        }
+      }
 
       // ★ 使用 execInteractive 支持流式输出和交互式输入
       const interactiveSession = await connectionRef.execInteractive(
-        fullCommand,
+        commandToRun,
         (outputChunk) => {
           // 推送增量输出
           onOutputStream?.(outputChunk);

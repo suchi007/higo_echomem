@@ -64,7 +64,7 @@ export const sshExecuteDefinition: ToolDefinition = {
   type: 'function',
   function: {
     name: 'ssh_execute',
-    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）。可通过 HIGO_CAP_HELP_URL（/v1/capabilities/help）查询平台能力（model.call 文本生成、focus.update 焦点更新、sub_agent.launch 子代理调用、sub_agent.status 状态查询、sub_agent.await 结果等待、sub_agent.query 内容查询）的列表、调用方式和样例。',
+    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）。可通过 HIGO_CAP_HELP_URL（/v1/capabilities/help）查询平台能力（model.call 文本生成，支持 async 异步提交与 model.call.await 等待/轮询、focus.update 焦点更新、sub_agent.launch 子代理调用、sub_agent.await 结果等待、sub_agent.query 内容查询）的列表、调用方式和样例。',
     parameters: {
       type: 'object',
       properties: {

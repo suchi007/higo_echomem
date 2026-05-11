@@ -2,7 +2,7 @@
 
 ## 1. 背景与问题
 
-当前 `sub_agent.launch / sub_agent.status / sub_agent.await` 已覆盖“发起、查状态、等待结果”，但缺少一个**内容查询接口**，用于在异步执行后拉取子代理上下文中的最终 message/section 内容。
+当前 `sub_agent.launch / sub_agent.await` 已覆盖“发起、等待结果”，但缺少一个**内容查询接口**，用于在异步执行后拉取子代理上下文中的最终 message/section 内容。
 
 实际问题：
 
@@ -25,7 +25,7 @@
 
 ### 2.2 非目标
 
-1. 不改变现有 `sub_agent.launch/status/await` 协议语义。
+1. 不改变现有 `sub_agent.launch/await` 协议语义。
 2. 不做全文检索（关键词搜索）能力。
 3. 不在本次引入跨 session 或跨 context_path 查询。
 
@@ -212,13 +212,11 @@
 调用链建议：
 
 1. `sub_agent.launch` -> 返回 `target_context_path`
-2. `sub_agent.status` -> 快速轮询状态
-3. `sub_agent.await` -> 阻塞等待完成（可超时）
-4. `sub_agent.query` -> 以 `context_path` 拉取 message/section 内容（支持 summary 截断）
+2. `sub_agent.await` -> 阻塞等待完成（可超时）
+3. `sub_agent.query` -> 以 `context_path` 拉取 message/section 内容（支持 summary 截断）
 
 说明：
 
-- `status` 解决“知道是否完成”。
 - `await` 解决“等待完成”。
 - `query` 解决“按上下文路径获取最终或当前内容”。
 
@@ -230,8 +228,8 @@
 
 1. 路由：`rpc.sub_agent.query`
 2. 能力详情：`sub_agent.query`
-3. quick_start 文案升级为四步：
-   - launch -> status/await -> query
+3. quick_start 文案升级为三步：
+  - launch -> await -> query
 4. 在 `sub_agent.launch` 响应示例中增加：
    - `query_method: sub_agent.query`
   - `query_path: /v1/capabilities/rpc/sub_agent.query`
@@ -261,7 +259,7 @@
 2. completed 状态可查询到最终内容。
 3. 在查询范围内命中 summary 时，返回 `truncated_by_summary=true` 并停止更早导出。
 4. 未命中 summary 时，按 `message_limit` 生效。
-5. help 能完整引导 `launch/status/await/query` 全流程。
+5. help 能完整引导 `launch/await/query` 全流程。
 6. 不传 `section_types` 时，仅返回 `content` 类型 section。
 7. 传入多个 `section_types` 时，仅返回命中类型，且 summary 截断逻辑仍正确。
 8. 返回体中 summary 字段位于 `messages` 之前，且 `messages` 顺序为从旧到新。

@@ -43,6 +43,21 @@ interface SubAgentLaunchRecord {
   completionPromise: Promise<void>;
 }
 
+interface ModelCallRequestRecord {
+  requestId: string;
+  sessionId: string;
+  contextPath: string;
+  createdAt: string;
+  updatedAt: string;
+  status: 'running' | 'success' | 'error';
+  result?: unknown;
+  error?: {
+    code: string;
+    message: string;
+  };
+  completionPromise: Promise<void>;
+}
+
 type QueryableSectionType = 'content' | 'reasoning' | 'tool';
 
 interface QuerySummaryHit {
@@ -55,6 +70,7 @@ interface QuerySummaryHit {
 @Injectable()
 export class CapabilityGatewayService {
   private readonly subAgentLaunches = new Map<string, SubAgentLaunchRecord>();
+  private readonly modelCallRequests = new Map<string, ModelCallRequestRecord>();
 
   private readonly routes: CapabilityRouteDescriptor[] = [
     {
@@ -93,6 +109,13 @@ export class CapabilityGatewayService {
       implemented: true,
     },
     {
+      route_id: 'rpc.model.call.await',
+      method: 'POST',
+      path: '/v1/capabilities/rpc/model.call.await',
+      description: '按 model_call_request_id 等待或轮询模型异步调用结果',
+      implemented: true,
+    },
+    {
       route_id: 'rpc.sub_agent.launch',
       method: 'POST',
       path: '/v1/capabilities/rpc/sub_agent.launch',
@@ -104,13 +127,6 @@ export class CapabilityGatewayService {
       method: 'POST',
       path: '/v1/capabilities/rpc/sub_agent.await',
       description: '按 launch_request_id 等待或查询子 agent 执行结果',
-      implemented: true,
-    },
-    {
-      route_id: 'rpc.sub_agent.status',
-      method: 'POST',
-      path: '/v1/capabilities/rpc/sub_agent.status',
-      description: '按 launch_request_id 查询子 agent 当前状态（不等待）',
       implemented: true,
     },
     {
@@ -175,8 +191,9 @@ export class CapabilityGatewayService {
         '2) GET /v1/capabilities/help/capabilities 获取能力列表',
         '3) GET /v1/capabilities/help/capabilities/{method} 查看参数与样例',
         '4) 在同一 session + ssh环境 + context_path 下复用 HIGO_CAP_AUTH_KEY 调用 POST /v1/capabilities/rpc/{method}',
-        '5) sub_agent 异步调用：先 sub_agent.launch 拿 target_context_path，再用 sub_agent.status 查看进度或用 sub_agent.await 等待结果，最后 sub_agent.query 按 context_path 查询内容',
-        '6) 请求体必须使用 {"params":{...}}，不要直接把参数放在顶层',
+        '5) model.call 如预计耗时较长，可传 params.async=true，立即返回 model_call_request_id，再用 model.call.await 等待或轮询结果',
+        '6) sub_agent 异步调用：先 sub_agent.launch 拿 target_context_path，再用 sub_agent.await 等待结果，最后 sub_agent.query 按 context_path 查询内容',
+        '7) 请求体必须使用 {"params":{...}}，不要直接把参数放在顶层',
       ],
       capabilities,
     };
@@ -241,6 +258,11 @@ export class CapabilityGatewayService {
         detail_path: '/v1/capabilities/help/capabilities/model.call',
       },
       {
+        method: 'model.call.await',
+        description: '按 model_call_request_id 等待或轮询模型异步调用结果',
+        detail_path: '/v1/capabilities/help/capabilities/model.call.await',
+      },
+      {
         method: 'focus.update',
         description: '更新当前会话焦点对象',
         detail_path: '/v1/capabilities/help/capabilities/focus.update',
@@ -254,11 +276,6 @@ export class CapabilityGatewayService {
         method: 'sub_agent.await',
         description: '按 launch_request_id 等待或查询子 agent 结果',
         detail_path: '/v1/capabilities/help/capabilities/sub_agent.await',
-      },
-      {
-        method: 'sub_agent.status',
-        description: '按 launch_request_id 查询子 agent 当前状态（不等待）',
-        detail_path: '/v1/capabilities/help/capabilities/sub_agent.status',
       },
       {
         method: 'sub_agent.query',
@@ -285,6 +302,7 @@ export class CapabilityGatewayService {
               input: {
                 text: 'string (required)',
               },
+              async: 'boolean (optional, default false)',
               model_profile: 'string (optional, e.g. fast)',
               context_mode: 'string (optional, e.g. isolated)',
               instructions: 'string (optional)',
@@ -296,8 +314,43 @@ export class CapabilityGatewayService {
               input: {
                 text: '请用一句话总结今天的工作进展',
               },
+              async: false,
               model_profile: 'fast',
               context_mode: 'isolated',
+            },
+          },
+          async_response_example: {
+            model_call_request_id: 'model-call-req-001',
+            status: 'running',
+            await_method: 'model.call.await',
+            await_path: '/v1/capabilities/rpc/model.call.await',
+          },
+        },
+      };
+    }
+
+    if (method === 'model.call.await') {
+      return {
+        method,
+        auth: {
+          required: true,
+          header: 'Authorization: Bearer <HIGO_CAP_AUTH_KEY>',
+        },
+        execution_scope: this.getExecutionScopeGuidance(),
+        request: {
+          path: '/v1/capabilities/rpc/model.call.await',
+          body_schema: {
+            request_id: 'string (optional)',
+            params: {
+              model_call_request_id: 'string (required)',
+              timeout_ms: 'number (optional, default 30000, 0..300000; 0 表示仅轮询不等待)',
+            },
+          },
+          example: {
+            request_id: 'req-001-await',
+            params: {
+              model_call_request_id: 'model-call-req-001',
+              timeout_ms: 0,
             },
           },
         },
@@ -364,8 +417,6 @@ export class CapabilityGatewayService {
           response_example: {
             launch_request_id: 'subagent-req-001',
             status: 'running',
-            status_method: 'sub_agent.status',
-            status_path: '/v1/capabilities/rpc/sub_agent.status',
             await_method: 'sub_agent.await',
             await_path: '/v1/capabilities/rpc/sub_agent.await',
             query_method: 'sub_agent.query',
@@ -398,32 +449,6 @@ export class CapabilityGatewayService {
             params: {
               launch_request_id: 'subagent-req-001',
               timeout_ms: 30000,
-            },
-          },
-        },
-      };
-    }
-
-    if (method === 'sub_agent.status') {
-      return {
-        method,
-        auth: {
-          required: true,
-          header: 'Authorization: Bearer <HIGO_CAP_AUTH_KEY>',
-        },
-        execution_scope: this.getExecutionScopeGuidance(),
-        request: {
-          path: '/v1/capabilities/rpc/sub_agent.status',
-          body_schema: {
-            request_id: 'string (optional)',
-            params: {
-              launch_request_id: 'string (required)',
-            },
-          },
-          example: {
-            request_id: 'req-005',
-            params: {
-              launch_request_id: 'subagent-req-001',
             },
           },
         },
@@ -488,7 +513,13 @@ export class CapabilityGatewayService {
         return {
           ok: true,
           request_id,
-          result: await this.handleModelCall(params),
+          result: await this.handleModelCall(params, auth),
+        };
+      case 'model.call.await':
+        return {
+          ok: true,
+          request_id,
+          result: await this.handleModelCallAwait(params, auth),
         };
       case 'focus.update':
         return {
@@ -507,12 +538,6 @@ export class CapabilityGatewayService {
           ok: true,
           request_id,
           result: await this.handleSubAgentAwait(params, auth),
-        };
-      case 'sub_agent.status':
-        return {
-          ok: true,
-          request_id,
-          result: this.handleSubAgentStatus(params, auth),
         };
       case 'sub_agent.query':
         return {
@@ -542,7 +567,51 @@ export class CapabilityGatewayService {
     };
   }
 
-  private async handleModelCall(params: Record<string, unknown>) {
+  private async handleModelCall(params: Record<string, unknown>, auth: CapabilityExecutionBinding) {
+    const asyncMode = params.async === true;
+    if (!asyncMode) {
+      return this.executeModelCall(params);
+    }
+
+    const requestId = randomUUID();
+    const now = new Date().toISOString();
+    const record: ModelCallRequestRecord = {
+      requestId,
+      sessionId: auth.sessionId,
+      contextPath: auth.contextPath,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      completionPromise: Promise.resolve(),
+    };
+
+    const completionPromise = this.executeModelCall(params)
+      .then((result) => {
+        record.status = 'success';
+        record.result = result;
+        record.updatedAt = new Date().toISOString();
+      })
+      .catch((error) => {
+        record.status = 'error';
+        record.error = {
+          code: 'MODEL_CALL_RUN_FAILED',
+          message: error instanceof Error ? error.message : String(error),
+        };
+        record.updatedAt = new Date().toISOString();
+      });
+    record.completionPromise = completionPromise;
+    this.modelCallRequests.set(requestId, record);
+
+    return {
+      model_call_request_id: requestId,
+      status: 'running',
+      await_method: 'model.call.await',
+      await_path: '/v1/capabilities/rpc/model.call.await',
+      created_at: record.createdAt,
+    };
+  }
+
+  private async executeModelCall(params: Record<string, unknown>) {
     const input = params.input;
     const text = typeof (input as { text?: unknown } | undefined)?.text === 'string'
       ? String((input as { text: string }).text).trim()
@@ -585,6 +654,40 @@ export class CapabilityGatewayService {
         model_profile_requested: requestedProfile,
         model_profile_resolved: resolvedProfile,
       },
+    };
+  }
+
+  private async handleModelCallAwait(params: Record<string, unknown>, auth: CapabilityExecutionBinding) {
+    const modelCallRequestId = typeof params.model_call_request_id === 'string' ? params.model_call_request_id.trim() : '';
+    if (!modelCallRequestId) {
+      throw new CapabilityHttpError('MODEL_CALL_REQUEST_ID_REQUIRED', 'model_call_request_id is required', 400);
+    }
+
+    const record = this.modelCallRequests.get(modelCallRequestId);
+    if (!record || record.sessionId !== auth.sessionId || record.contextPath !== auth.contextPath) {
+      throw new CapabilityHttpError('MODEL_CALL_REQUEST_NOT_FOUND', 'model_call_request_id not found in current context', 404);
+    }
+
+    const timeoutMsRaw = typeof params.timeout_ms === 'number' && Number.isFinite(params.timeout_ms)
+      ? Math.trunc(params.timeout_ms)
+      : 30000;
+    const timeoutMs = Math.min(Math.max(timeoutMsRaw, 0), 300000);
+
+    if (record.status === 'running' && timeoutMs > 0) {
+      await Promise.race([
+        record.completionPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+      ]);
+    }
+
+    return {
+      model_call_request_id: record.requestId,
+      status: record.status,
+      done: record.status !== 'running',
+      created_at: record.createdAt,
+      updated_at: record.updatedAt,
+      ...(record.status === 'success' ? { result: record.result } : {}),
+      ...(record.status === 'error' ? { error: record.error } : {}),
     };
   }
 
@@ -715,8 +818,6 @@ export class CapabilityGatewayService {
     return {
       launch_request_id: launchRequestId,
       status: 'running',
-      status_method: 'sub_agent.status',
-      status_path: '/v1/capabilities/rpc/sub_agent.status',
       await_method: 'sub_agent.await',
       await_path: '/v1/capabilities/rpc/sub_agent.await',
       query_method: 'sub_agent.query',
@@ -754,21 +855,6 @@ export class CapabilityGatewayService {
     return this.toAwaitPayload(record, true);
 
   }
-
-  private handleSubAgentStatus(params: Record<string, unknown>, auth: CapabilityExecutionBinding) {
-    const launchRequestId = typeof params.launch_request_id === 'string' ? params.launch_request_id.trim() : '';
-    if (!launchRequestId) {
-      throw new CapabilityHttpError('SUB_AGENT_REQUEST_ID_REQUIRED', 'launch_request_id is required', 400);
-    }
-
-    const record = this.subAgentLaunches.get(launchRequestId);
-    if (!record || record.sessionId !== auth.sessionId || record.contextPath !== auth.contextPath) {
-      throw new CapabilityHttpError('SUB_AGENT_REQUEST_NOT_FOUND', 'launch_request_id not found in current context', 404);
-    }
-
-    return this.toAwaitPayload(record, true);
-  }
-
   private toAwaitPayload(record: SubAgentLaunchRecord, includeResult: boolean) {
     return {
       launch_request_id: record.launchRequestId,

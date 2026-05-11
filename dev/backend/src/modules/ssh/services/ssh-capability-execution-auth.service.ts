@@ -40,7 +40,7 @@ export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
   private readonly bindingByExecutionId = new Map<string, StoredBinding>();
   private readonly bindingByKeyHash = new Map<string, StoredBinding>();
   private readonly bindingByContextBindingKey = new Map<string, StoredBinding>();
-  private readonly defaultAllowedMethods = ['model.call', 'focus.update', 'sub_agent.launch', 'sub_agent.await', 'sub_agent.status', 'sub_agent.query'];
+  private readonly defaultAllowedMethods = ['model.call', 'model.call.await', 'focus.update', 'sub_agent.launch', 'sub_agent.await', 'sub_agent.query'];
 
   constructor(private readonly mappingService: SshCapabilityMappingService) {}
 

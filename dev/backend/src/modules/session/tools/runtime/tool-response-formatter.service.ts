@@ -50,8 +50,6 @@ export class ToolResponseFormatterService {
       stderr: _stderr,
       outputBuffer: _outputBuffer,
       final_output: _existingFinalOutput,
-      stdout_lines: _stdoutLines,
-      stderr_lines: _stderrLines,
       executed_command: _executedCommand,
       executedCommand: _executedCommandCamel,
       command: _command,
@@ -66,16 +64,14 @@ export class ToolResponseFormatterService {
       _commandLine,
     ].find((value) => typeof value === 'string' && value.trim().length > 0) as string | undefined;
 
-    const stdoutLineWindow = this.resolveLineWindow(
-      _stdoutLines,
-      DEFAULT_RESULT_HEAD_LINES,
-      DEFAULT_RESULT_TAIL_LINES,
-    );
-    const stderrLineWindow = this.resolveLineWindow(
-      _stderrLines,
-      DEFAULT_RESULT_HEAD_LINES,
-      DEFAULT_RESULT_TAIL_LINES,
-    );
+    const stdoutLineWindow = {
+      head: DEFAULT_RESULT_HEAD_LINES,
+      tail: DEFAULT_RESULT_TAIL_LINES,
+    };
+    const stderrLineWindow = {
+      head: DEFAULT_RESULT_HEAD_LINES,
+      tail: DEFAULT_RESULT_TAIL_LINES,
+    };
 
     const stdoutFullText = this.stripLeadingEchoedCommand(
       buffer || screen,
@@ -102,10 +98,6 @@ export class ToolResponseFormatterService {
         screen: sanitizedScreen,
       },
       meta: {
-        result_line_windows: {
-          stdout: stdoutLineWindow,
-          stderr: stderrLineWindow,
-        },
         stdout_total_lines: stdoutSegments.total_lines,
         stderr_total_lines: stderrSegments.total_lines,
         stdout_head_lines: this.countLines(stdoutSegments.head),
@@ -149,24 +141,6 @@ export class ToolResponseFormatterService {
     }
 
     return lines.slice(1).join('\n').replace(/^\n+/, '');
-  }
-
-  private resolveTailLineCount(value: unknown, fallback: number): number {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      return fallback;
-    }
-    return Math.min(Math.max(Math.trunc(value), 0), MAX_RESULT_TAIL_LINES);
-  }
-
-  private resolveLineWindow(value: unknown, headFallback: number, tailFallback: number): LineWindowConfig {
-    const obj = value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-
-    return {
-      head: this.resolveTailLineCount(obj?.head, headFallback),
-      tail: this.resolveTailLineCount(obj?.tail, tailFallback),
-    };
   }
 
   private extractHeadTailWithOmitted(input: string, window: LineWindowConfig): TruncatedLinesResult {

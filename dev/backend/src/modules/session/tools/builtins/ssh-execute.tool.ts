@@ -32,20 +32,13 @@ const MAX_LINE_WINDOW = 1000;
  */
 interface SshExecuteResult {
   success: boolean;
+  error?: string;
   stdout: string;
   stderr: string;
   exit_code: number;
   duration_ms: number;
   ssh_environment_id: string;
   working_directory?: string;
-  stdout_lines?: {
-    head: number;
-    tail: number;
-  };
-  stderr_lines?: {
-    head: number;
-    tail: number;
-  };
 }
 
 /**
@@ -135,7 +128,8 @@ function buildEnvPrefix(envVars: Record<string, string>): string {
   if (entries.length === 0) {
     return '';
   }
-  return `${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')} `;
+  // Use export so injected vars remain visible across compound commands like "cd ... && python ...".
+  return `export ${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')}; `;
 }
 
 /**
@@ -224,6 +218,20 @@ export const sshExecuteExecutor: ToolExecutor = (
   }
 
   const startTime = Date.now();
+
+  const buildFailureError = (exitCode: number, stderr: string, stdout: string, durationMs: number): string => {
+    const stderrText = stderr.trim();
+    if (stderrText.length > 0) {
+      return `SSH_TOOL_003: Command exited with code ${exitCode} after ${durationMs}ms. stderr: ${stderrText.slice(0, 1000)}`;
+    }
+
+    const stdoutText = stdout.trim();
+    if (stdoutText.length > 0) {
+      return `SSH_TOOL_003: Command exited with code ${exitCode} after ${durationMs}ms. stdout: ${stdoutText.slice(0, 1000)}`;
+    }
+
+    return `SSH_TOOL_003: Command exited with code ${exitCode} after ${durationMs}ms with no stderr output`;
+  };
   
   // ★ 用于保存交互式会话的引用，供 controller 使用
   let sessionRef: {
@@ -320,17 +328,17 @@ export const sshExecuteExecutor: ToolExecutor = (
       const result = await interactiveSession.waitForCompletion();
 
       const duration = Date.now() - startTime;
+      const success = result.code === 0;
 
       return {
-        success: result.code === 0,
+        success,
+        ...(success ? {} : { error: buildFailureError(result.code, result.stderr, result.stdout, duration) }),
         stdout: result.stdout,
         stderr: result.stderr,
         exit_code: result.code,
         duration_ms: duration,
         ssh_environment_id: envId,
         working_directory: workingDir,
-        stdout_lines: effectiveStdoutLines,
-        stderr_lines: effectiveStderrLines,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

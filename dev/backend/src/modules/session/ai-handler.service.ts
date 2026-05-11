@@ -41,6 +41,8 @@ import {
   SessionTurnToolCallService,
 } from './application/turn';
 import { AccessMappingService } from '../ssh/services/access-mapping.service';
+import { SshCapabilityMappingService } from '../ssh/services/ssh-capability-mapping.service';
+import { SshCapabilityExecutionAuthService } from '../ssh/services/ssh-capability-execution-auth.service';
 
 /**
  * Section 类型
@@ -182,6 +184,8 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private readonly sessionTurnStreamRunnerService: SessionTurnStreamRunnerService,
     private readonly sessionToolCallArgsService: SessionToolCallArgsService,
     private readonly accessMappingService?: AccessMappingService,
+    private readonly sshCapabilityMappingService?: SshCapabilityMappingService,
+    private readonly sshCapabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
   ) {}
 
   onModuleInit() {
@@ -190,8 +194,11 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this.toolRegistry,
       this.sshConnectionPool,
       this.accessMappingService,
+      this.aiService,
       this.messageService,
       this,
+      this.sshCapabilityMappingService,
+      this.sshCapabilityExecutionAuthService,
     );
     this.logger.log(`Registered ${this.toolRegistry.getNames().length} builtin tools: ${this.toolRegistry.getNames().join(', ')}`);
   }

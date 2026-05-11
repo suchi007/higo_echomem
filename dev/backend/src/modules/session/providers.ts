@@ -37,6 +37,7 @@ import {
   ToolStreamHubService,
 } from './tools';
 import { SessionOwnershipGuard } from './guards/session-ownership.guard';
+import { CapabilityGatewayService } from './capability-gateway.service';
 
 export const sessionCoreProviders = [
   SessionService,
@@ -87,6 +88,7 @@ export const sessionModuleProviders = [
   ...contextProviders,
   ...turnProviders,
   ...toolRuntimeProviders,
+  CapabilityGatewayService,
   SessionOwnershipGuard,
 ];
 

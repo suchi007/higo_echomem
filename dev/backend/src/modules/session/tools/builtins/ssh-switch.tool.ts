@@ -1,5 +1,6 @@
 import { ToolDefinition, ToolExecutor, ToolContext, ToolExecutorResult } from '../tool.types';
 import { SshConnectionPoolService } from '../../../ssh/services/ssh-connection-pool.service';
+import { SshCapabilityMappingService } from '../../../ssh/services/ssh-capability-mapping.service';
 
 /**
  * SSH切换结果接口
@@ -8,6 +9,7 @@ interface SshSwitchResult {
   success: boolean;
   previous_environment_id?: string;
   current_environment_id: string;
+  capability_ready?: boolean;
 }
 
 /**
@@ -43,12 +45,17 @@ export const sshSwitchDefinition: ToolDefinition = {
 
 // 模块级连接池服务引用（由index.ts初始化时注入）
 let connectionPoolRef: SshConnectionPoolService | null = null;
+let capabilityMappingRef: SshCapabilityMappingService | null = null;
 
 /**
  * 设置连接池服务引用
  */
 export function setSshConnectionPool(pool: SshConnectionPoolService): void {
   connectionPoolRef = pool;
+}
+
+export function setSshCapabilityMappingService(service: SshCapabilityMappingService | null): void {
+  capabilityMappingRef = service;
 }
 
 /**
@@ -79,6 +86,15 @@ export const sshSwitchExecutor: ToolExecutor = (
     // 验证新环境是否存在（通过尝试获取连接）
     try {
       await connectionPoolRef.getConnection(newEnvId, userId);
+      let capabilityReady = false;
+      if (capabilityMappingRef) {
+        try {
+          await capabilityMappingRef.ensureMapping(context.sessionId, newEnvId, userId);
+          capabilityReady = true;
+        } catch {
+          capabilityReady = false;
+        }
+      }
       
       // 如果之前有活跃环境，释放其连接
       if (previousEnvId && previousEnvId !== newEnvId) {
@@ -101,6 +117,7 @@ export const sshSwitchExecutor: ToolExecutor = (
         success: true,
         previous_environment_id: previousEnvId,
         current_environment_id: newEnvId,
+        capability_ready: capabilityReady,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

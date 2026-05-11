@@ -11,12 +11,14 @@ import {
   sshSwitchDefinition,
   sshSwitchExecutor,
   setSshConnectionPool as setSshSwitchPool,
+  setSshCapabilityMappingService,
 } from './ssh-switch.tool';
 import { sshCdDefinition, sshCdExecutor } from './ssh-cd.tool';
 import {
   sshExecuteDefinition,
   sshExecuteExecutor,
   setSshConnectionPool as setSshExecutePool,
+  setSshCapabilityExecutionAuthService,
 } from './ssh-execute.tool';
 import {
   sshListDefinition,
@@ -54,6 +56,9 @@ import {
   setFocusUpdateMessageService,
 } from './focus-update.tool';
 import { AccessMappingService } from '../../../ssh/services/access-mapping.service';
+import { AiService } from '../../../ai/ai.service';
+import { SshCapabilityMappingService } from '../../../ssh/services/ssh-capability-mapping.service';
+import { SshCapabilityExecutionAuthService } from '../../../ssh/services/ssh-capability-execution-auth.service';
 
 /**
  * 注册所有内置工具
@@ -64,6 +69,7 @@ export function registerBuiltinTools(
   registry: ToolRegistryService,
   sshPool?: SshConnectionPoolService,
   accessMappingService?: AccessMappingService,
+  aiService?: AiService,
   messageService?: {
     createMessage: (
       sessionId: string,
@@ -93,6 +99,8 @@ export function registerBuiltinTools(
       };
     }>;
   },
+  capabilityMappingService?: SshCapabilityMappingService,
+  capabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
 ): void {
   // 如果提供了SSH连接池，注入到需要它的工具中
   if (sshPool) {
@@ -104,6 +112,14 @@ export function registerBuiltinTools(
 
   if (accessMappingService) {
     setAccessMappingManageService(accessMappingService);
+  }
+
+  if (capabilityMappingService) {
+    setSshCapabilityMappingService(capabilityMappingService);
+  }
+
+  if (capabilityExecutionAuthService) {
+    setSshCapabilityExecutionAuthService(capabilityExecutionAuthService);
   }
 
   if (messageService && handlerService) {

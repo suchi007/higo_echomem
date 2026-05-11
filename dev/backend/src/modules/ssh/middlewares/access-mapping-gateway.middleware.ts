@@ -65,7 +65,9 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
         await this.accessMappingService.markMappingStatus(mapping.id, AccessMappingStatus.ACTIVE);
       }
     } catch (error) {
-      this.logger.warn(`Mapping proxy failed host=${host} env=${mapping.sshEnvironmentId} port=${mapping.targetPort}: ${String((error as Error)?.message || error)}`);
+      const message = String((error as Error)?.message || error);
+      const stage = this.classifyProxyFailureStage(message);
+      this.logger.warn(`Mapping proxy failed stage=${stage} host=${host} env=${mapping.sshEnvironmentId} port=${mapping.targetPort}: ${message}`);
       await this.accessMappingService.markMappingStatus(mapping.id, AccessMappingStatus.ERROR);
       if (!res.headersSent) {
         res.status(502).send('Bad Gateway');
@@ -104,7 +106,9 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
         await this.accessMappingService.markMappingStatus(mapping.id, AccessMappingStatus.ACTIVE);
       }
     } catch (error) {
-      this.logger.warn(`Mapping websocket proxy failed host=${host} env=${mapping.sshEnvironmentId} port=${mapping.targetPort}: ${String((error as Error)?.message || error)}`);
+      const message = String((error as Error)?.message || error);
+      const stage = this.classifyProxyFailureStage(message);
+      this.logger.warn(`Mapping websocket proxy failed stage=${stage} host=${host} env=${mapping.sshEnvironmentId} port=${mapping.targetPort}: ${message}`);
       await this.accessMappingService.markMappingStatus(mapping.id, AccessMappingStatus.ERROR);
       if (!socket.destroyed) {
         this.writeUpgradeError(socket, 502, 'Bad Gateway');
@@ -556,5 +560,25 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
       return forwardedPort.split(',')[0].trim();
     }
     return this.getForwardedProto(req) === 'https' ? '443' : '80';
+  }
+
+  private classifyProxyFailureStage(message: string): string {
+    const normalized = message.toLowerCase();
+    if (normalized.includes('upstream response aborted')) {
+      return 'upstream_aborted';
+    }
+    if (normalized.includes('client request aborted')) {
+      return 'client_request_aborted';
+    }
+    if (normalized.includes('client response closed')) {
+      return 'client_response_closed';
+    }
+    if (normalized.includes('failed to open ssh forward stream')) {
+      return 'ssh_forward_open_failed';
+    }
+    if (normalized.includes('connect') || normalized.includes('econn') || normalized.includes('socket')) {
+      return 'upstream_connect_or_socket';
+    }
+    return 'proxy_unknown';
   }
 }

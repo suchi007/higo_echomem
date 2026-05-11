@@ -161,6 +161,14 @@ function SessionPage() {
   const [contextPathLoading, setContextPathLoading] = useState(false)
   const [canScrollInteractiveLeft, setCanScrollInteractiveLeft] = useState(false)
   const [canScrollInteractiveRight, setCanScrollInteractiveRight] = useState(false)
+  const [rpcUploadToolCalls, setRpcUploadToolCalls] = useState<Array<{
+    key: string
+    seq: number
+    subSeq: number
+    callId: string
+    args: unknown
+    meta?: Record<string, unknown>
+  }>>([])
   // 折叠信号管理：每个消息一个信号值，用于通知卡片折叠
   const [foldSignals, setFoldSignals] = useState<Map<string, number>>(new Map())
   const trimSuppressionUntilRef = useRef(0)
@@ -421,6 +429,7 @@ function SessionPage() {
     currentSessionId,
     activeContextPath,
     messages,
+    invokedUploadToolCalls: rpcUploadToolCalls,
     setError,
   })
 
@@ -478,6 +487,7 @@ function SessionPage() {
       // 清理交互式工具状态
       resetInteractiveTool()
       resetUploadState({ clearHandled: true })
+      setRpcUploadToolCalls([])
       clearAllToolStreams()
     }
     currentSessionIdRef.current = sessionId

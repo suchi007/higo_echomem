@@ -10,6 +10,8 @@ interface UploadInteractionState {
   seq: number
   subSeq: number
   args: UploadToolArgs
+  source: 'direct' | 'rpc_invoke'
+  requestId?: string
 }
 
 interface UploadProgressState {
@@ -37,6 +39,14 @@ interface UseSshUploadRequestInteractionParams {
   currentSessionId?: string
   activeContextPath: string
   messages: DisplayMessage[]
+  invokedUploadToolCalls?: Array<{
+    key: string
+    seq: number
+    subSeq: number
+    callId: string
+    args: unknown
+    meta?: Record<string, unknown>
+  }>
   setError: React.Dispatch<React.SetStateAction<{ message: string; detail?: string } | null>>
 }
 
@@ -52,6 +62,7 @@ export function useSshUploadRequestInteraction({
   currentSessionId,
   activeContextPath,
   messages,
+  invokedUploadToolCalls,
   setError,
 }: UseSshUploadRequestInteractionParams) {
   const [uploadInteractions, setUploadInteractions] = useState<UploadInteractionState[]>([])
@@ -205,8 +216,40 @@ export function useSshUploadRequestInteraction({
             seq,
             subSeq: fragment.subSeq,
             args,
+            source: 'direct',
           })
         }
+      }
+
+      const rpcInvokes = invokedUploadToolCalls || []
+      for (const invoke of rpcInvokes) {
+        if (handledUploadToolsRef.current.has(invoke.key)) {
+          continue
+        }
+
+        const args = parseSshUploadRequestArgs(
+          invoke.args && typeof invoke.args === 'object'
+            ? (invoke.args as Record<string, unknown>)
+            : undefined,
+        )
+
+        if (!args) {
+          continue
+        }
+
+        const requestIdRaw = invoke.meta?.rpc_request_id
+        const requestId = typeof requestIdRaw === 'string' && requestIdRaw.trim()
+          ? requestIdRaw.trim()
+          : undefined
+
+        found.push({
+          key: invoke.key,
+          seq: invoke.seq,
+          subSeq: invoke.subSeq,
+          args,
+          source: 'rpc_invoke',
+          requestId,
+        })
       }
 
       return found.sort((a, b) => (a.seq - b.seq) || (a.subSeq - b.subSeq))
@@ -242,7 +285,7 @@ export function useSshUploadRequestInteraction({
       }
       return next
     })
-  }, [messages])
+  }, [invokedUploadToolCalls, messages])
 
   const handleUploadFileSelection = useCallback((key: string, files: File[]) => {
     const interaction = uploadInteractions.find((item) => item.key === key)
@@ -272,7 +315,26 @@ export function useSshUploadRequestInteraction({
     abortUploadByKey(key)
 
     try {
-      await stopStreaming(currentSessionId, activeContextPath, interaction.seq)
+      if (interaction.source === 'rpc_invoke') {
+        if (!interaction.requestId) {
+          throw new Error('RPC upload request id missing')
+        }
+
+        await sendToolInput(currentSessionId, activeContextPath, interaction.seq, interaction.subSeq, {
+          op: 'rpc_upload_result',
+          request_id: interaction.requestId,
+          result: {
+            status: 'cancelled',
+            envId: interaction.args.envId,
+            path: interaction.args.path,
+            summary: { total: 0, succeeded: 0, failed: 0 },
+            files: [],
+            message: 'cancelled',
+          },
+        })
+      } else {
+        await stopStreaming(currentSessionId, activeContextPath, interaction.seq)
+      }
 
       handledUploadToolsRef.current.add(interaction.key)
       clearInteractionStateByKey(key)
@@ -332,7 +394,7 @@ export function useSshUploadRequestInteraction({
             ? 'partial'
             : 'failed'
 
-      await sendToolInput(currentSessionId, activeContextPath, interaction.seq, interaction.subSeq, {
+      const toolResultPayload = {
         status,
         envId: uploadResponse.envId,
         path: uploadResponse.path,
@@ -349,7 +411,21 @@ export function useSshUploadRequestInteraction({
           error: item.error,
         })),
         message: 'uploaded',
-      })
+      }
+
+      if (interaction.source === 'rpc_invoke') {
+        if (!interaction.requestId) {
+          throw new Error('RPC upload request id missing')
+        }
+
+        await sendToolInput(currentSessionId, activeContextPath, interaction.seq, interaction.subSeq, {
+          op: 'rpc_upload_result',
+          request_id: interaction.requestId,
+          result: toolResultPayload,
+        })
+      } else {
+        await sendToolInput(currentSessionId, activeContextPath, interaction.seq, interaction.subSeq, toolResultPayload)
+      }
 
       handledUploadToolsRef.current.add(interaction.key)
       clearInteractionStateByKey(key)
@@ -391,14 +467,16 @@ export function useSshUploadRequestInteraction({
       const submitting = isUploadSubmitting(interaction.key)
       const progress = getUploadProgress(interaction.key)
       const hasError = !!resolvedTool && (resolvedTool.status === 'error' || !!resolvedTool.error)
+      const resolvedToolName = resolvedTool?.name || (interaction.source === 'rpc_invoke' ? 'ssh_upload_request' : undefined)
+      const resolvedLabel = resolvedTool?.purpose || `上传 ${interaction.args.path}`
 
       return {
-        key: `upload:${interaction.seq}:${interaction.subSeq}`,
+        key: interaction.key,
         panelType: 'upload',
         seq: interaction.seq,
         subSeq: interaction.subSeq,
-        toolName: resolvedTool?.name,
-        label: resolvedTool?.purpose || `上传 ${interaction.args.path}`,
+        toolName: resolvedToolName,
+        label: resolvedLabel,
         selectorLabel: '上传请求',
         hasError,
         unreadSignal: submitting

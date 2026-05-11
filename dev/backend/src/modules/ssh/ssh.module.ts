@@ -13,6 +13,8 @@ import { RemoteUsernameGeneratorService } from './services/remote-username-gener
 import { RemoteUserProvisionerService } from './services/remote-user-provisioner.service';
 import { UserSshProvisioningService } from './services/user-ssh-provisioning.service';
 import { EncryptionService } from '../../common/services/encryption.service';
+import { SshCapabilityMappingService } from './services/ssh-capability-mapping.service';
+import { SshCapabilityExecutionAuthService } from './services/ssh-capability-execution-auth.service';
 
 @Module({
   imports: [
@@ -32,6 +34,8 @@ import { EncryptionService } from '../../common/services/encryption.service';
     RemoteUserProvisionerService,
     UserSshProvisioningService,
     EncryptionService,
+    SshCapabilityMappingService,
+    SshCapabilityExecutionAuthService,
   ],
   exports: [
     SshConnectionPoolService,
@@ -39,6 +43,8 @@ import { EncryptionService } from '../../common/services/encryption.service';
     UserSshProvisioningService,
     DefaultSshProvisionConfigService,
     AccessMappingService,
+    SshCapabilityMappingService,
+    SshCapabilityExecutionAuthService,
   ],
 })
 export class SshModule {}

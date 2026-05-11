@@ -50,6 +50,12 @@ interface ModelCallRequestRecord {
   createdAt: string;
   updatedAt: string;
   status: 'running' | 'success' | 'error';
+  progressChars: {
+    content: number;
+    reasoning: number;
+    tool_call: number;
+    total: number;
+  };
   result?: unknown;
   error?: {
     code: string;
@@ -322,6 +328,15 @@ export class CapabilityGatewayService {
           async_response_example: {
             model_call_request_id: 'model-call-req-001',
             status: 'running',
+            done: false,
+            created_at: '2026-05-11T12:00:00.000Z',
+            updated_at: '2026-05-11T12:00:12.000Z',
+            progress_chars: {
+              content: 128,
+              reasoning: 42,
+              tool_call: 0,
+              total: 170,
+            },
             await_method: 'model.call.await',
             await_path: '/v1/capabilities/rpc/model.call.await',
           },
@@ -351,6 +366,14 @@ export class CapabilityGatewayService {
             params: {
               model_call_request_id: 'model-call-req-001',
               timeout_ms: 0,
+            },
+          },
+          response_fields: {
+            progress_chars: {
+              content: 'number (当前已累计的 content 字符数)',
+              reasoning: 'number (当前已累计的 reasoning 字符数)',
+              tool_call: 'number (当前已累计的 tool_call 字符数)',
+              total: 'number (content + reasoning + tool_call)',
             },
           },
         },
@@ -582,10 +605,41 @@ export class CapabilityGatewayService {
       createdAt: now,
       updatedAt: now,
       status: 'running',
+      progressChars: {
+        content: 0,
+        reasoning: 0,
+        tool_call: 0,
+        total: 0,
+      },
       completionPromise: Promise.resolve(),
     };
 
-    const completionPromise = this.executeModelCall(params)
+    const completionPromise = this.executeModelCall(params, {
+      onContentChars: (count) => {
+        if (count <= 0) {
+          return;
+        }
+        record.progressChars.content += count;
+        record.progressChars.total += count;
+        record.updatedAt = new Date().toISOString();
+      },
+      onReasoningChars: (count) => {
+        if (count <= 0) {
+          return;
+        }
+        record.progressChars.reasoning += count;
+        record.progressChars.total += count;
+        record.updatedAt = new Date().toISOString();
+      },
+      onToolCallChars: (count) => {
+        if (count <= 0) {
+          return;
+        }
+        record.progressChars.tool_call += count;
+        record.progressChars.total += count;
+        record.updatedAt = new Date().toISOString();
+      },
+    })
       .then((result) => {
         record.status = 'success';
         record.result = result;
@@ -611,7 +665,14 @@ export class CapabilityGatewayService {
     };
   }
 
-  private async executeModelCall(params: Record<string, unknown>) {
+  private async executeModelCall(
+    params: Record<string, unknown>,
+    progressCallbacks?: {
+      onContentChars?: (count: number) => void;
+      onReasoningChars?: (count: number) => void;
+      onToolCallChars?: (count: number) => void;
+    },
+  ) {
     const input = params.input;
     const text = typeof (input as { text?: unknown } | undefined)?.text === 'string'
       ? String((input as { text: string }).text).trim()
@@ -627,6 +688,7 @@ export class CapabilityGatewayService {
     const resolvedProfile: 'primary' | 'fast' = requestedProfile === 'fast' ? 'fast' : 'primary';
     let outputText = '';
     let reasoningText = '';
+    let toolCallChars = 0;
 
     await this.aiService.chatCompletion({
       messages: [
@@ -636,9 +698,15 @@ export class CapabilityGatewayService {
       modelProfile: resolvedProfile,
       onDelta: async (delta) => {
         outputText += delta;
+        progressCallbacks?.onContentChars?.(delta.length);
       },
       onReasoning: async (reasoning) => {
         reasoningText += reasoning;
+        progressCallbacks?.onReasoningChars?.(reasoning.length);
+      },
+      onToolCall: async (toolCallDelta) => {
+        toolCallChars += toolCallDelta.length;
+        progressCallbacks?.onToolCallChars?.(toolCallDelta.length);
       },
       onError: (error) => {
         throw error;
@@ -653,6 +721,12 @@ export class CapabilityGatewayService {
       meta: {
         model_profile_requested: requestedProfile,
         model_profile_resolved: resolvedProfile,
+        chars: {
+          content: outputText.length,
+          reasoning: reasoningText.length,
+          tool_call: toolCallChars,
+          total: outputText.length + reasoningText.length + toolCallChars,
+        },
       },
     };
   }
@@ -686,6 +760,7 @@ export class CapabilityGatewayService {
       done: record.status !== 'running',
       created_at: record.createdAt,
       updated_at: record.updatedAt,
+      progress_chars: record.progressChars,
       ...(record.status === 'success' ? { result: record.result } : {}),
       ...(record.status === 'error' ? { error: record.error } : {}),
     };

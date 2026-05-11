@@ -99,6 +99,46 @@ export class AiService {
   }
 
   /**
+   * 单轮文本生成（非流式），支持 primary/fast 模型档位。
+   */
+  async singleTurnCompletion(params: {
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    modelProfile?: 'primary' | 'fast';
+    temperature?: number;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  }): Promise<{ content: string; reasoning: string; modelResolved: string; modelProfile: 'primary' | 'fast' }> {
+    const profile: 'primary' | 'fast' = params.modelProfile === 'primary' ? 'primary' : 'fast';
+    const client = profile === 'primary' ? this.openai : this.fastOpenai;
+    const model = profile === 'primary' ? this.getPrimaryModel() : this.getFastModel();
+
+    const response = await client.chat.completions.create(
+      {
+        model,
+        messages: params.messages,
+        temperature:
+          typeof params.temperature === 'number' && Number.isFinite(params.temperature)
+            ? params.temperature
+            : parseFloat(this.configService.get('AI_TEMPERATURE') || '0.7'),
+        max_tokens:
+          typeof params.maxTokens === 'number' && Number.isFinite(params.maxTokens)
+            ? Math.max(1, Math.floor(params.maxTokens))
+            : parseInt(this.configService.get('AI_MAX_TOKENS') || '2048'),
+      },
+      params.signal ? { signal: params.signal } : undefined,
+    );
+
+    const message = response.choices[0]?.message as { content?: string; reasoning_content?: string } | undefined;
+
+    return {
+      content: typeof message?.content === 'string' ? message.content : '',
+      reasoning: typeof message?.reasoning_content === 'string' ? message.reasoning_content : '',
+      modelResolved: model,
+      modelProfile: profile,
+    };
+  }
+
+  /**
    * 流式聊天完成 - 返回流对象
    */
   async chatCompletionStream(
@@ -137,18 +177,23 @@ export class AiService {
    */
   async chatCompletion(params: {
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    modelProfile?: 'primary' | 'fast';
     onReasoning?: (reasoning: string) => void | Promise<void>;
     onDelta?: (content: string) => void | Promise<void>;
+    onToolCall?: (toolCallDelta: string) => void | Promise<void>;
     onComplete?: (content: string, reasoning: string) => void | Promise<void>;
     onError?: (error: Error) => void;
   }): Promise<void> {
-    const { messages, onReasoning, onDelta, onComplete, onError } = params;
+    const { messages, modelProfile, onReasoning, onDelta, onToolCall, onComplete, onError } = params;
+    const profile: 'primary' | 'fast' = modelProfile === 'fast' ? 'fast' : 'primary';
+    const client = profile === 'primary' ? this.openai : this.fastOpenai;
+    const model = profile === 'primary' ? this.getPrimaryModel() : this.getFastModel();
 
     try {
       this.logger.debug('Calling AI API with messages:', JSON.stringify(messages, null, 2));
 
-      const stream = await this.openai.chat.completions.create({
-        model: this.getPrimaryModel(),
+      const stream = await client.chat.completions.create({
+        model,
         messages,
         temperature: parseFloat(this.configService.get('AI_TEMPERATURE') || '0.7'),
         max_tokens: parseInt(this.configService.get('AI_MAX_TOKENS') || '2048'),
@@ -172,6 +217,28 @@ export class AiService {
           const reasoning = (delta as any).reasoning_content;
           fullReasoning += reasoning;
           await onReasoning?.(reasoning);
+        }
+
+        const toolCalls = (delta as any)?.tool_calls;
+        if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+          let toolCallText = '';
+          for (const toolCall of toolCalls) {
+            if (typeof toolCall?.id === 'string') {
+              toolCallText += toolCall.id;
+            }
+            if (typeof toolCall?.type === 'string') {
+              toolCallText += toolCall.type;
+            }
+            if (typeof toolCall?.function?.name === 'string') {
+              toolCallText += toolCall.function.name;
+            }
+            if (typeof toolCall?.function?.arguments === 'string') {
+              toolCallText += toolCall.function.arguments;
+            }
+          }
+          if (toolCallText.length > 0) {
+            await onToolCall?.(toolCallText);
+          }
         }
       }
 

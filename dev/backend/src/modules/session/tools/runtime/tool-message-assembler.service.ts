@@ -39,6 +39,7 @@ export class ToolMessageAssemblerService {
     messages: any[],
     toolCalls: ToolCall[],
     toolResults: Array<{ callId: string; result: ToolResult }>,
+    assistantReasoningContent?: string,
   ): any[] {
     const newMessages = [...messages];
     const feedbackMode = this.getReasoningContentFeedbackMode();
@@ -51,6 +52,8 @@ export class ToolMessageAssemblerService {
 
     if (feedbackMode === 'EMPTY') {
       assistantToolCallMessage.reasoning_content = ' ';
+    } else if (feedbackMode === 'RAW' && typeof assistantReasoningContent === 'string') {
+      assistantToolCallMessage.reasoning_content = assistantReasoningContent;
     }
 
     newMessages.push(assistantToolCallMessage);

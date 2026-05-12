@@ -107,12 +107,13 @@ export class ContextAssemblyService {
       ...(requiredToolCompensation ? requiredToolCompensation.messages : []),
       currentUserMessage,
     ];
+    const requiredBaseForBudget = this.applyReasoningContentFeedback(requiredBase);
 
     const contextMessage = contextPrompt
       ? { role: 'user', content: contextPrompt }
       : undefined;
 
-    const requiredCost = this.contextBudgetService.estimateMessagesTokens(requiredBase);
+    const requiredCost = this.contextBudgetService.estimateMessagesTokens(requiredBaseForBudget);
 
     let remainingBudget = Math.max(targetBudget - requiredCost, 0);
     const selectedHistory: any[] = [];
@@ -132,7 +133,9 @@ export class ContextAssemblyService {
         continue;
       }
 
-      const cost = this.contextBudgetService.estimateMessagesTokens(round.messages);
+      const cost = this.contextBudgetService.estimateMessagesTokens(
+        this.applyReasoningContentFeedback(round.messages),
+      );
       if (cost > remainingBudget) {
         stoppedByBudgetBeforeSummary = true;
         missingStartPoint = this.sessionMessageContextService.resolveRoundMissingStartPoint(msg);
@@ -164,11 +167,18 @@ export class ContextAssemblyService {
       && !this.sessionMessageContextService.historyContainsToolCall(selectedHistory, requiredToolCompensation.toolCallId),
     );
 
+    const budgetSelectedHistory = this.applyReasoningContentFeedback(selectedHistory);
+    const budgetSelectedSummaryHistory = this.applyReasoningContentFeedback(selectedSummaryHistory);
+    const budgetSelectedUnsummarizedHistory = this.applyReasoningContentFeedback(selectedUnsummarizedHistory);
+    const budgetRequiredCompensation = shouldAppendRequiredCompensation
+      ? this.applyReasoningContentFeedback(requiredToolCompensation!.messages)
+      : [];
+
     const assembledBeforeHint = [
       ...(systemMessage ? [systemMessage] : []),
-      ...selectedHistory,
+      ...budgetSelectedHistory,
       ...(contextMessage ? [contextMessage] : []),
-      ...(shouldAppendRequiredCompensation ? requiredToolCompensation!.messages : []),
+      ...budgetRequiredCompensation,
       currentUserMessage,
     ];
     const estimatedContextTokens = this.contextBudgetService.estimateMessagesTokens(assembledBeforeHint);
@@ -179,9 +189,9 @@ export class ContextAssemblyService {
     );
     const budgetBreakdown = {
       systemPrompt: estimatePartTokens(systemMessage ? [systemMessage] : []),
-      toolPrompt: estimatePartTokens(shouldAppendRequiredCompensation ? requiredToolCompensation!.messages : []),
-      summarizedHistory: estimatePartTokens(selectedSummaryHistory),
-      unsummarizedHistory: estimatePartTokens(selectedUnsummarizedHistory),
+      toolPrompt: estimatePartTokens(budgetRequiredCompensation),
+      summarizedHistory: estimatePartTokens(budgetSelectedSummaryHistory),
+      unsummarizedHistory: estimatePartTokens(budgetSelectedUnsummarizedHistory),
       contextEnvironment: estimatePartTokens(contextMessage ? [contextMessage] : []),
       userMessage: estimatePartTokens([currentUserMessage]),
       summaryRange: this.sessionMessageContextService.headToPointString(selectedSummaryAnchors),

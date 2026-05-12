@@ -523,6 +523,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
             messages,
             turnResult.toolCalls,
             toolResults,
+            turnResult.reasoningContent,
           );
           
           this.logger.log(`[AI Stream] Messages updated, preparing for next turn`);
@@ -574,13 +575,17 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     handler: HandlerInstance,
     stream: any,
     messages: any[],
-  ): Promise<{ type: 'completed'; finishReason?: string } | { type: 'tool_calls'; toolCalls: ToolCall[] }> {
+  ): Promise<
+    { type: 'completed'; finishReason?: string }
+    | { type: 'tool_calls'; toolCalls: ToolCall[]; reasoningContent?: string }
+  > {
     // tool_calls 的 index 在每轮流中都会从 0 重新编号。
     // 这里必须按“轮次”清空进度，否则会把上一轮 index_N 的参数前缀
     // 误判为本轮已发送内容，导致 append 增量丢失首字符（常见是开头的 '{'）。
     handler.buffer.toolArgProgress.clear();
 
     const currentToolCalls = new Map<string, ToolCall>();
+    let turnReasoningContent = '';
 
     this.logger.log(`[AI Stream] ====== START processSingleTurn, subscriberCount=${handler.subscribers.size} ======`);
 
@@ -589,7 +594,10 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       handler,
       currentToolCalls,
       logger: this.logger,
-      handleReasoning: (targetHandler, reasoningContent) => this.handleReasoning(targetHandler, reasoningContent),
+      handleReasoning: async (targetHandler, reasoningContent) => {
+        turnReasoningContent += reasoningContent;
+        await this.handleReasoning(targetHandler, reasoningContent);
+      },
       handleToolCall: (targetHandler, tc, toolCalls) => this.handleToolCall(targetHandler, tc, toolCalls),
       handleContent: (targetHandler, content) => this.handleContent(targetHandler, content),
     });
@@ -609,7 +617,11 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this.logger,
     );
     if (toolCallTurnResult.shouldReturnToolCalls) {
-      return { type: 'tool_calls', toolCalls: toolCallTurnResult.toolCalls };
+      return {
+        type: 'tool_calls',
+        toolCalls: toolCallTurnResult.toolCalls,
+        reasoningContent: turnReasoningContent || undefined,
+      };
     }
 
     this.logger.log(`[AI Stream] ====== END processSingleTurn completed ======`);

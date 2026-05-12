@@ -32,8 +32,14 @@ export class ContextBudgetService {
 
   private estimateMessageTokens(message: any): number {
     const roleCost = 8;
-    const contentText = this.toTextForTokenEstimate(message?.content);
-    const contentCost = this.estimateTokensForText(contentText);
+    const payloadText = this.toTextForTokenEstimate([
+      message?.content,
+      message?.reasoning_content,
+      message?.tool_calls,
+      message?.tool_call_id,
+      message?.name,
+    ]);
+    const contentCost = this.estimateTokensForText(payloadText);
     return roleCost + contentCost;
   }
 

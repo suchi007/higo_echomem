@@ -338,17 +338,26 @@ export class SessionMessageContextService {
     const summaryCoverageRanges: SeqSubSeqRange[] = [];
     const summaryPrevAnchors: SeqSubSeqPoint[] = [];
     const unsummarizedAnchors: SeqSubSeqPoint[] = [];
-    const sectionMessagesReversed: any[] = [];
-    const summaryMessagesReversed: any[] = [];
-    const unsummarizedMessagesReversed: any[] = [];
     const coveredRanges: SeqSubSeqRange[] = [];
     let hitMemorySummary = false;
+    let pendingReasoning = '';
+    let pendingReasoningSubSeq: number | null = null;
 
     const usermsgData = this.parseUsermsg(msg.usermsg);
     const userMessage = this.toUserMessage(usermsgData.content || msg.usermsg, usermsgData.images || []);
     const sections = Array.isArray(msg.sections)
-      ? [...msg.sections].sort((a, b) => (b.subSeq || 0) - (a.subSeq || 0))
+      ? [...msg.sections].sort((a, b) => (a.subSeq || 0) - (b.subSeq || 0))
       : [];
+
+    const attachPendingReasoning = (assistantMessage: any): any => {
+      if (pendingReasoning) {
+        assistantMessage.reasoning_content = pendingReasoning;
+        pendingReasoning = '';
+        pendingReasoningSubSeq = null;
+      }
+      return assistantMessage;
+    };
+
     for (const section of sections) {
       if (section.memorySummaryText) {
         const coverageRange: SeqSubSeqRange = {
@@ -361,8 +370,8 @@ export class SessionMessageContextService {
           role: 'assistant',
           content: section.memorySummaryText,
         };
-        sectionMessagesReversed.push(summaryMessage);
-        summaryMessagesReversed.push(summaryMessage);
+        roundMessages.push(summaryMessage);
+        summaryMessages.push(summaryMessage);
         summaryAnchors.push({ seq: msg.seq, subSeq: section.subSeq });
         summaryCoverageRanges.push(coverageRange);
         coveredRanges.push(coverageRange);
@@ -381,10 +390,18 @@ export class SessionMessageContextService {
         continue;
       }
 
+      if (section.type === 'reasoning' && section.reasoning) {
+        pendingReasoning += section.reasoning;
+        if (pendingReasoningSubSeq === null) {
+          pendingReasoningSubSeq = section.subSeq;
+        }
+        continue;
+      }
+
       if (section.type === 'content' && section.content) {
-        const assistantMessage = { role: 'assistant', content: section.content };
-        sectionMessagesReversed.push(assistantMessage);
-        unsummarizedMessagesReversed.push(assistantMessage);
+        const assistantMessage = attachPendingReasoning({ role: 'assistant', content: section.content });
+        roundMessages.push(assistantMessage);
+        unsummarizedMessages.push(assistantMessage);
         unsummarizedAnchors.push({ seq: msg.seq, subSeq: section.subSeq });
         continue;
       }
@@ -396,7 +413,7 @@ export class SessionMessageContextService {
           continue;
         }
 
-        const toolCallMessage = {
+        const toolCallMessage = attachPendingReasoning({
           role: 'assistant',
           content: null,
           tool_calls: [{
@@ -407,24 +424,37 @@ export class SessionMessageContextService {
               arguments: toolArgsStr,
             },
           }],
-        };
+        });
         const toolResultMessage = {
           role: 'tool',
           tool_call_id: section.toolCallId,
           content: this.buildHistoricalToolContent(section),
         };
 
-        sectionMessagesReversed.push(toolResultMessage);
-        sectionMessagesReversed.push(toolCallMessage);
-        unsummarizedMessagesReversed.push(toolResultMessage);
-        unsummarizedMessagesReversed.push(toolCallMessage);
+        roundMessages.push(toolCallMessage);
+        roundMessages.push(toolResultMessage);
+        unsummarizedMessages.push(toolCallMessage);
+        unsummarizedMessages.push(toolResultMessage);
         unsummarizedAnchors.push({ seq: msg.seq, subSeq: section.subSeq });
       }
     }
 
-    roundMessages.push(userMessage, ...sectionMessagesReversed.reverse());
-    summaryMessages.push(...summaryMessagesReversed.reverse());
-    unsummarizedMessages.push(userMessage, ...unsummarizedMessagesReversed.reverse());
+    if (pendingReasoning) {
+      const orphanReasoningMessage = {
+        role: 'assistant',
+        content: '',
+        reasoning_content: pendingReasoning,
+      };
+      roundMessages.push(orphanReasoningMessage);
+      unsummarizedMessages.push(orphanReasoningMessage);
+      unsummarizedAnchors.push({
+        seq: msg.seq,
+        subSeq: pendingReasoningSubSeq ?? 0,
+      });
+    }
+
+    roundMessages.unshift(userMessage);
+    unsummarizedMessages.unshift(userMessage);
 
     return {
       messages: roundMessages,
@@ -466,6 +496,16 @@ export class SessionMessageContextService {
     }
 
     const toolArgsStr = this.toToolArgsString(latestTool.toolargs);
+    const latestToolSubSeq = Number.isInteger(latestTool.subSeq) ? latestTool.subSeq : Number.MAX_SAFE_INTEGER;
+    const latestReasoningBeforeTool = [...sections]
+      .filter((section) => (
+        section?.type === 'reasoning'
+        && typeof section?.reasoning === 'string'
+        && section.reasoning.length > 0
+        && Number.isInteger(section?.subSeq)
+        && Number(section.subSeq) <= latestToolSubSeq
+      ))
+      .sort((a, b) => Number(b.subSeq) - Number(a.subSeq))[0];
 
     const assistantToolCallMessage = {
       role: 'assistant',
@@ -478,6 +518,9 @@ export class SessionMessageContextService {
           arguments: toolArgsStr,
         },
       }],
+      ...(latestReasoningBeforeTool
+        ? { reasoning_content: latestReasoningBeforeTool.reasoning }
+        : {}),
     };
 
     if (latestTool.toolrsp) {

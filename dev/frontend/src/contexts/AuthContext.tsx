@@ -102,7 +102,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // 认证超时后跳转到登录页
       const currentPath = window.location.pathname
       if (currentPath !== '/login' && currentPath !== '/register') {
-        window.location.href = '/login'
+        const redirectTarget = `${currentPath}${window.location.search}${window.location.hash}`
+        window.location.href = `/login?redirect=${encodeURIComponent(redirectTarget)}`
       }
     }
 
@@ -118,6 +119,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       const response = await loginApi(data)
       setUser(response.user)
       setIsLoggedIn(true)
+      // 登录成功后派发全局事件，供嵌入 runtime 监听
+      window.dispatchEvent(new CustomEvent('auth:login', { detail: { user: response.user } }))
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message)

@@ -14,9 +14,10 @@ export function PrivateRoute({ children }: PrivateRouteProps) {
   const { isLoggedIn, isLoading } = useAuth()
   const location = useLocation()
   const searchParams = new URLSearchParams(location.search)
+  const embedParam = (searchParams.get('embed') || '').toLowerCase()
   const isEmbeddedSessionRoute =
     location.pathname.startsWith('/home/session')
-    && (searchParams.has('externalSessionKey') || searchParams.has('parentOrigin'))
+    && (embedParam === '1' || embedParam === 'true')
 
   // 等待认证状态初始化
   if (isLoading) {

@@ -1,32 +1,61 @@
 import { HostSdkClient } from './hostSdkClient'
 import type {
+  ConnectedObjectHeartbeatPayload,
+  ConnectedObjectRef,
+  ConnectedObjectToolCallPayload,
+  ConnectedObjectToolRegisterPayload,
+  ConnectedObjectToolSpec,
+  ConnectedObjectToolResultPayload,
+  ConnectedObjectToolUnregisterPayload,
+  ConnectedObjectUnregisterPayload,
+  ConnectedObjectUpsertPayload,
   EmbedInitPayload,
+  ErrorPayload,
   MessageEventPayload,
-  RegisterToolPayload,
-  SessionBoundPayload,
-  SetReadonlyPayload,
-  ToolCallPayload,
-  ToolResultPayload,
 } from './protocol'
 
-export interface HigoEmbedCreateOptions extends EmbedInitPayload {
+const OBJECT_HEARTBEAT_INTERVAL_MS = 25_000
+const RECOVERY_RETRY_DELAY_MS = 1_500
+
+interface DesiredConnectedObjectEntry {
+  upsertPayload: ConnectedObjectUpsertPayload
+  tools: Map<string, ConnectedObjectToolSpec>
+}
+
+function objectRefKey(objectRef: ConnectedObjectRef): string {
+  return `${objectRef.objectType}::${objectRef.objectIdempotencyKey}`
+}
+
+export interface HigoEmbedCreateOptions {
   container: string | HTMLElement
   baseUrl: string
+  pagePath?: string
+  connectionId?: string
+  ui?: EmbedInitPayload['ui']
   transport?: {
     timeoutMs?: number
     maxRetry?: number
   }
 }
 
-export type HigoEmbedEvent = 'ready' | 'auth-required' | 'session-bound' | 'message' | 'tool-call' | 'error'
-export type SessionToolHandler = (args: unknown) => Promise<unknown>
+export type HigoEmbedEvent =
+  | 'ready'
+  | 'auth-required'
+  | 'message'
+  | 'connected-object-bound'
+  | 'connected-object-status-changed'
+  | 'connected-object-tool-call'
+  | 'error'
 
 export interface HigoEmbedApp {
-  upsertSession(): Promise<void>
   sendMessage(text: string): Promise<void>
-  registerTool(spec: RegisterToolPayload['tool'], handler: SessionToolHandler): Promise<void>
-  unregisterTool(name: string): Promise<void>
-  setReadonly(readonly: boolean): Promise<void>
+  setCurrentConnectedObject(objectRef: ConnectedObjectRef | null): void
+  upsertConnectedObject(payload: ConnectedObjectUpsertPayload): Promise<void>
+  heartbeatConnectedObject(payload: ConnectedObjectHeartbeatPayload): Promise<void>
+  unregisterConnectedObject(payload: ConnectedObjectUnregisterPayload): Promise<void>
+  registerConnectedObjectTool(payload: ConnectedObjectToolRegisterPayload): Promise<void>
+  unregisterConnectedObjectTool(payload: ConnectedObjectToolUnregisterPayload): Promise<void>
+  reportConnectedObjectToolResult(payload: ConnectedObjectToolResultPayload): Promise<void>
   on(event: HigoEmbedEvent, cb: (payload: unknown) => void): () => void
   destroy(): void
 }
@@ -60,8 +89,16 @@ function normalizeParentOrigin(rawOrigin: string): string {
 class HigoEmbedRuntime implements HigoEmbedApp {
   private readonly client: HostSdkClient
   private readonly eventHandlers = new Map<HigoEmbedEvent, Set<(payload: unknown) => void>>()
-  private readonly toolHandlers = new Map<string, SessionToolHandler>()
-  private sessionId: string | null = null
+  private readonly desiredObjects = new Map<string, DesiredConnectedObjectEntry>()
+  private readonly heartbeatTimers = new Map<string, number>()
+  // sessionId 已废弃，彻底移除
+  private activeObjectRef: ConnectedObjectRef | null = null
+  private currentMessageObjectRef: ConnectedObjectRef | null = null
+  private frameReady = false
+  private authRequired = false
+  private reconcileInFlight: Promise<void> | null = null
+  private reconcileScheduled = false
+  private reconcileRetryTimer: number | null = null
 
   constructor(options: HigoEmbedCreateOptions) {
     const container = typeof options.container === 'string'
@@ -74,116 +111,179 @@ class HigoEmbedRuntime implements HigoEmbedApp {
 
     const targetOrigin = new URL(options.baseUrl).origin
     const parentOrigin = normalizeParentOrigin(window.location.origin)
-    const iframeParams = new URLSearchParams({
-      externalSessionKey: options.session.externalSessionKey,
-      embedSource: options.session.embedSource,
-      parentOrigin,
-    })
+    const iframeParams = new URLSearchParams()
+    iframeParams.set('embed', '1')
+    iframeParams.set('parentOrigin', parentOrigin)
+    const pagePath = options.pagePath || '/home'
+    const pagePathWithQuery = pagePath.includes('?') ? `${pagePath}&${iframeParams.toString()}` : `${pagePath}?${iframeParams.toString()}`
+
     this.client = new HostSdkClient({
       container,
-      iframeSrc: `${targetOrigin}/home/session?${iframeParams.toString()}`,
+      iframeSrc: `${targetOrigin}${pagePathWithQuery}`,
       targetOrigin,
       initPayload: {
-        session: options.session,
+        ...(options.connectionId ? { connection: { connectionId: options.connectionId } } : {}),
         ...(options.ui ? { ui: options.ui } : {}),
       },
       ...(options.transport ?? {}),
     })
 
-    this.client.on('HIGO_EMBED_READY', async (payload) => {
+    this.client.on('HIGO_READY', async (payload) => {
+      this.frameReady = true
+      this.authRequired = false
+
       try {
         await this.client.init()
         this.emit('ready', payload)
+        this.scheduleReconcile()
       } catch (error) {
+        this.frameReady = false
         this.emit('error', {
           code: 'EMBED_INIT_FAILED',
           message: error instanceof Error ? error.message : 'Embed init failed',
         })
       }
     })
-    this.client.on('HIGO_AUTH_REQUIRED', (payload) => this.emit('auth-required', payload))
-    this.client.on('HIGO_SESSION_BOUND', (payload) => {
-      const bound = payload as SessionBoundPayload
-      this.sessionId = bound.sessionId
-      this.emit('session-bound', bound)
+
+    this.client.on('HIGO_AUTH_REQUIRED', (payload) => {
+      this.authRequired = true
+      this.frameReady = false
+      this.emit('auth-required', payload)
     })
-    this.client.on('HIGO_MESSAGE_EVENT', (payload) => this.emit('message', payload as MessageEventPayload))
-    this.client.on('HIGO_ERROR', (payload) => this.emit('error', payload))
-    this.client.on('HIGO_TOOL_CALL', async (payload) => {
-      const toolCall = payload as ToolCallPayload
-      this.emit('tool-call', toolCall)
-      const handler = this.toolHandlers.get(toolCall.toolName)
-      if (!handler) {
-        this.emit('error', {
-          code: 'EMBED_TOOL_HANDLER_MISSING',
-          message: `No registered handler for tool: ${toolCall.toolName}`,
-          detail: {
-            toolName: toolCall.toolName,
-            callId: toolCall.callId,
-          },
-        })
-        return
-      }
 
-      const resultPayload: ToolResultPayload = {
-        sessionId: toolCall.sessionId,
-        callId: toolCall.callId,
-        ok: false,
-      }
+    // 已彻底移除 session 相关事件监听
 
-      try {
-        const result = await handler(toolCall.args)
-        resultPayload.ok = true
-        resultPayload.result = result
-      } catch (error) {
-        resultPayload.error = {
-          message: error instanceof Error ? error.message : 'Tool handler execution failed',
+    this.client.on('HIGO_CONNECTED_OBJECT_BOUND', (payload) => {
+      const detail = payload as { objectType?: string; objectIdempotencyKey?: string }
+      if (detail.objectType && detail.objectIdempotencyKey) {
+        this.activeObjectRef = {
+          objectType: detail.objectType,
+          objectIdempotencyKey: detail.objectIdempotencyKey,
         }
       }
-
-      await this.client.sendToolResult(resultPayload)
+      this.emit('connected-object-bound', payload)
     })
+
+    this.client.on('HIGO_CONNECTED_OBJECT_STATUS_CHANGED', (payload) => {
+      this.emit('connected-object-status-changed', payload)
+    })
+
+    this.client.on('HIGO_MESSAGE_EVENT', (payload) => this.emit('message', payload as MessageEventPayload))
+    this.client.on('HIGO_CONNECTED_OBJECT_TOOL_CALL', (payload) => {
+      this.emit('connected-object-tool-call', payload as ConnectedObjectToolCallPayload)
+    })
+    this.client.on('HIGO_ERROR', (payload) => this.emit('error', payload as ErrorPayload))
 
     this.client.mount()
   }
 
-  async upsertSession(): Promise<void> {
-    await this.client.upsertSession()
-  }
+
 
   async sendMessage(text: string): Promise<void> {
-    if (!this.sessionId) {
-      throw new Error('Embed session is not bound yet')
-    }
-
-    await this.client.sendMessage({ sessionId: this.sessionId, text })
+    await this.ensureFrameChannelReady()
+    const currentObjectRef = this.currentMessageObjectRef || this.activeObjectRef || undefined
+    await this.client.sendMessage({
+      text,
+      ...(currentObjectRef ? { currentObjectRef } : {}),
+    })
   }
 
-  async registerTool(spec: RegisterToolPayload['tool'], handler: SessionToolHandler): Promise<void> {
-    if (!this.sessionId) {
-      throw new Error('Embed session is not bound yet')
-    }
-
-    this.toolHandlers.set(spec.name, handler)
-    await this.client.registerTool({ sessionId: this.sessionId, tool: spec })
+  setCurrentConnectedObject(objectRef: ConnectedObjectRef | null): void {
+    this.currentMessageObjectRef = objectRef
   }
 
-  async unregisterTool(name: string): Promise<void> {
-    if (!this.sessionId) {
-      throw new Error('Embed session is not bound yet')
+  async upsertConnectedObject(payload: ConnectedObjectUpsertPayload): Promise<void> {
+    const objectRef = {
+      objectType: payload.objectType,
+      objectIdempotencyKey: payload.objectIdempotencyKey,
     }
 
-    this.toolHandlers.delete(name)
-    await this.client.unregisterTool({ sessionId: this.sessionId, toolName: name })
+    this.activeObjectRef = objectRef
+    this.rememberDesiredObject(payload)
+    this.ensureHeartbeatTimer(objectRef)
+    this.scheduleReconcile()
   }
 
-  async setReadonly(readonly: boolean): Promise<void> {
-    if (!this.sessionId) {
-      throw new Error('Embed session is not bound yet')
+  async heartbeatConnectedObject(payload: ConnectedObjectHeartbeatPayload): Promise<void> {
+    const objectRef = payload.objectRef
+    this.rememberDesiredObject({
+      objectType: objectRef.objectType,
+      objectIdempotencyKey: objectRef.objectIdempotencyKey,
+    })
+    this.ensureHeartbeatTimer(objectRef)
+    void this.performHeartbeat(objectRef, payload.ts).catch(() => undefined)
+  }
+
+  async unregisterConnectedObject(payload: ConnectedObjectUnregisterPayload): Promise<void> {
+    this.desiredObjects.delete(objectRefKey(payload.objectRef))
+    this.clearHeartbeatTimer(payload.objectRef)
+
+    if (
+      this.activeObjectRef
+      && this.activeObjectRef.objectType === payload.objectRef.objectType
+      && this.activeObjectRef.objectIdempotencyKey === payload.objectRef.objectIdempotencyKey
+    ) {
+      this.activeObjectRef = null
     }
 
-    const payload: SetReadonlyPayload = { sessionId: this.sessionId, readonly }
-    await this.client.setReadonly(payload)
+    if (
+      this.currentMessageObjectRef
+      && this.currentMessageObjectRef.objectType === payload.objectRef.objectType
+      && this.currentMessageObjectRef.objectIdempotencyKey === payload.objectRef.objectIdempotencyKey
+    ) {
+      this.currentMessageObjectRef = null
+    }
+
+    if (this.canUseFrameChannel()) {
+      void this.client.unregisterConnectedObject(payload).catch((error) => {
+        this.emit('error', {
+          code: 'CONNECTED_OBJECT_UNREGISTER_FAILED',
+          message: error instanceof Error ? error.message : 'Connected object unregister failed',
+        })
+      })
+    }
+  }
+
+  async registerConnectedObjectTool(payload: ConnectedObjectToolRegisterPayload): Promise<void> {
+    const entry = this.rememberDesiredObject({
+      objectType: payload.objectRef.objectType,
+      objectIdempotencyKey: payload.objectRef.objectIdempotencyKey,
+    })
+
+    entry.tools.set(payload.tool.name, payload.tool)
+    this.activeObjectRef = payload.objectRef
+    this.ensureHeartbeatTimer(payload.objectRef)
+    this.scheduleReconcile()
+  }
+
+  async unregisterConnectedObjectTool(payload: ConnectedObjectToolUnregisterPayload): Promise<void> {
+    const entry = this.desiredObjects.get(objectRefKey(payload.objectRef))
+    entry?.tools.delete(payload.toolName)
+
+    if (this.canUseFrameChannel()) {
+      void this.client.unregisterConnectedObjectTool(payload).catch((error) => {
+        this.emit('error', {
+          code: 'CONNECTED_OBJECT_TOOL_UNREGISTER_FAILED',
+          message: error instanceof Error ? error.message : 'Connected object tool unregister failed',
+        })
+      })
+    }
+  }
+
+  async reportConnectedObjectToolResult(payload: ConnectedObjectToolResultPayload): Promise<void> {
+    const objectRef = payload.objectRef || this.activeObjectRef
+    if (!objectRef) {
+      throw new Error('No connected object context is available for tool result')
+    }
+
+    if (!this.canUseFrameChannel()) {
+      throw new Error('Embed connected object channel is not ready')
+    }
+
+    await this.client.sendConnectedObjectToolResult({
+      ...payload,
+      objectRef,
+    })
   }
 
   on(event: HigoEmbedEvent, cb: (payload: unknown) => void): () => void {
@@ -204,8 +304,12 @@ class HigoEmbedRuntime implements HigoEmbedApp {
   }
 
   destroy(): void {
-    this.toolHandlers.clear()
     this.eventHandlers.clear()
+    this.clearAllHeartbeatTimers()
+    if (this.reconcileRetryTimer !== null) {
+      window.clearTimeout(this.reconcileRetryTimer)
+      this.reconcileRetryTimer = null
+    }
     this.client.destroy()
   }
 
@@ -217,6 +321,172 @@ class HigoEmbedRuntime implements HigoEmbedApp {
 
     for (const handler of handlers) {
       handler(payload)
+    }
+  }
+
+  private canUseFrameChannel(): boolean {
+    return this.frameReady && !this.authRequired
+  }
+
+  private rememberDesiredObject(payload: ConnectedObjectUpsertPayload): DesiredConnectedObjectEntry {
+    const objectRef = {
+      objectType: payload.objectType,
+      objectIdempotencyKey: payload.objectIdempotencyKey,
+    }
+    const key = objectRefKey(objectRef)
+    const existing = this.desiredObjects.get(key)
+
+    if (existing) {
+      existing.upsertPayload = {
+        ...existing.upsertPayload,
+        ...payload,
+      }
+      return existing
+    }
+
+    const created: DesiredConnectedObjectEntry = {
+      upsertPayload: {
+        objectType: payload.objectType,
+        objectIdempotencyKey: payload.objectIdempotencyKey,
+        ...(payload.displayName !== undefined ? { displayName: payload.displayName } : {}),
+        ...(payload.operationSummary !== undefined ? { operationSummary: payload.operationSummary } : {}),
+        ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
+      },
+      tools: new Map(),
+    }
+    this.desiredObjects.set(key, created)
+    return created
+  }
+
+  private ensureHeartbeatTimer(objectRef: ConnectedObjectRef): void {
+    const key = objectRefKey(objectRef)
+    if (this.heartbeatTimers.has(key)) {
+      return
+    }
+
+    const timer = window.setInterval(() => {
+      void this.performHeartbeat(objectRef).catch(() => undefined)
+    }, OBJECT_HEARTBEAT_INTERVAL_MS)
+    this.heartbeatTimers.set(key, timer)
+  }
+
+  private clearHeartbeatTimer(objectRef: ConnectedObjectRef): void {
+    const key = objectRefKey(objectRef)
+    const timer = this.heartbeatTimers.get(key)
+    if (timer === undefined) {
+      return
+    }
+
+    window.clearInterval(timer)
+    this.heartbeatTimers.delete(key)
+  }
+
+  private clearAllHeartbeatTimers(): void {
+    for (const timer of this.heartbeatTimers.values()) {
+      window.clearInterval(timer)
+    }
+    this.heartbeatTimers.clear()
+  }
+
+  private async performHeartbeat(objectRef: ConnectedObjectRef, ts?: number): Promise<void> {
+    if (!this.canUseFrameChannel()) {
+      return
+    }
+
+    try {
+      await this.client.heartbeatConnectedObject({
+        objectRef,
+        ...(ts !== undefined ? { ts } : { ts: Date.now() }),
+      })
+    } catch {
+      this.scheduleReconcile(RECOVERY_RETRY_DELAY_MS)
+    }
+  }
+
+  private scheduleReconcile(delayMs: number = 0): void {
+    if (delayMs > 0) {
+      if (this.reconcileRetryTimer !== null) {
+        return
+      }
+
+      this.reconcileRetryTimer = window.setTimeout(() => {
+        this.reconcileRetryTimer = null
+        this.scheduleReconcile()
+      }, delayMs)
+      return
+    }
+
+    if (this.reconcileScheduled) {
+      return
+    }
+
+    this.reconcileScheduled = true
+    queueMicrotask(() => {
+      this.reconcileScheduled = false
+      void this.reconcileDesiredState()
+    })
+  }
+
+  private async reconcileDesiredState(): Promise<void> {
+    if (this.reconcileInFlight) {
+      return this.reconcileInFlight
+    }
+
+    this.reconcileInFlight = this.doReconcile().finally(() => {
+      this.reconcileInFlight = null
+    })
+
+    return this.reconcileInFlight
+  }
+
+  private async doReconcile(): Promise<void> {
+    if (!this.canUseFrameChannel() || this.desiredObjects.size === 0) {
+      return
+    }
+
+    let shouldRetry = false
+
+    for (const entry of this.desiredObjects.values()) {
+      const objectRef = {
+        objectType: entry.upsertPayload.objectType,
+        objectIdempotencyKey: entry.upsertPayload.objectIdempotencyKey,
+      }
+
+      try {
+        await this.client.upsertConnectedObject(entry.upsertPayload)
+        this.activeObjectRef = objectRef
+
+        for (const tool of entry.tools.values()) {
+          await this.client.registerConnectedObjectTool({
+            objectRef,
+            tool,
+          })
+        }
+      } catch (error) {
+        shouldRetry = true
+        this.emit('error', {
+          code: 'CONNECTED_OBJECT_RECOVERY_FAILED',
+          message: error instanceof Error ? error.message : 'Connected object recovery failed',
+          detail: {
+            objectType: objectRef.objectType,
+            objectIdempotencyKey: objectRef.objectIdempotencyKey,
+          },
+        })
+      }
+    }
+
+    if (shouldRetry) {
+      this.scheduleReconcile(RECOVERY_RETRY_DELAY_MS)
+    }
+  }
+
+  private async ensureFrameChannelReady(): Promise<void> {
+    if (this.authRequired) {
+      throw new Error('Embed authentication required')
+    }
+
+    if (!this.frameReady) {
+      throw new Error('Embed iframe is not ready')
     }
   }
 }

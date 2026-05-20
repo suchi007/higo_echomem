@@ -297,7 +297,7 @@
           <div class="hint">
             在会话里可直接让 AI 调用工具：<code>bubble_center_create</code><br/>
             例如参数：{"text":"任务A","size":92,"color":"#0ea5e9"}<br/>
-            <a href="https://www.higo.world/sdk/higo-embed.v1.0.0.min.d.ts" target="_blank" rel="noopener noreferrer">查看 SDK .d.ts（含用法注释）</a>
+            <a href="/sdk/higo-embed.v2.d.ts" target="_blank" rel="noopener noreferrer">查看 SDK .d.ts（含用法注释）</a>
           </div>
           <div class="runtimePanel">
             <div class="runtimeHeader">
@@ -314,7 +314,7 @@
       </aside>
     </div>
 
-    <script src="https://www.higo.world/sdk/higo-embed.v1.0.0.min.js"></script>
+    <script src="/sdk/higo-embed.v2.min.js"></script>
 
     <script>
 
@@ -525,6 +525,35 @@
           return Math.max(min, Math.min(max, n));
         }
 
+        function parseMaybeJson(value) {
+          if (typeof value !== 'string') {
+            return value;
+          }
+          var trimmed = value.trim();
+          if (!trimmed) {
+            return {};
+          }
+          try {
+            return JSON.parse(trimmed);
+          } catch (_err) {
+            return {};
+          }
+        }
+
+        function resolveToolArgs(payload) {
+          if (!payload || typeof payload !== 'object') {
+            return {};
+          }
+          var rootArgs = parseMaybeJson(payload.args);
+          if (rootArgs && typeof rootArgs === 'object' && rootArgs.args !== undefined) {
+            var nestedArgs = parseMaybeJson(rootArgs.args);
+            if (nestedArgs && typeof nestedArgs === 'object') {
+              return nestedArgs;
+            }
+          }
+          return rootArgs && typeof rootArgs === 'object' ? rootArgs : {};
+        }
+
         function makeWindowUniqueKey() {
           var prefix = 'higo-bubble-win:';
           if (window.name && window.name.indexOf(prefix) === 0) {
@@ -544,6 +573,16 @@
 
         var windowUniqueKey = makeWindowUniqueKey();
         var sessionKey = 'bubble-center-demo:' + windowUniqueKey;
+        var objectRef = {
+          objectType: 'demo.bubble.center',
+          objectIdempotencyKey: sessionKey,
+        };
+        var connectionIdStorageKey = 'higo:embed-demo:connection:' + sessionKey;
+        var persistedConnectionId = sessionStorage.getItem(connectionIdStorageKey);
+        var connectionId = persistedConnectionId || ('demo:connection:' + sessionKey);
+        if (!persistedConnectionId) {
+          sessionStorage.setItem(connectionIdStorageKey, connectionId);
+        }
         var storageSessionKey = 'ext:' + sessionKey;
         var bubbles = [];
 
@@ -680,7 +719,7 @@
             hasWindowObject: !!window.HigoEmbed,
             createType: window.HigoEmbed ? typeof window.HigoEmbed.create : '(none)',
           });
-          setStatus('SDK 加载失败，请确认 https://www.higo.world/sdk/higo-embed.v1.0.0.min.js 可访问');
+          setStatus('SDK 加载失败，请确认 /sdk/higo-embed.v2.min.js 可访问');
           showRuntimeError('sdk:load', 'window.HigoEmbed.create 不可用');
           return;
         }
@@ -732,9 +771,8 @@
           app = window.HigoEmbed.create({
             container: '#embedContainer',
             baseUrl: 'https://www.higo.world',
+            connectionId: connectionId,
             session: {
-              externalSessionKey: sessionKey,
-              embedSource: 'local-bubble-center-demo',
               title: '气泡中心演示会话',
               metadata: {
                 scene: 'bubble-center',
@@ -753,7 +791,7 @@
 
         log('info', 'HigoEmbed.create invoked', {
           baseUrl: 'https://www.higo.world',
-          embedSource: 'local-bubble-center-demo',
+          objectType: objectRef.objectType,
         });
         pushRuntime('sdk:create', 'ok', '实例创建完成，等待 ready');
 
@@ -761,14 +799,14 @@
           log('info', 'sdk event: ready', payload);
           pushRuntime('sdk:ready', 'ok', payload || {});
           setStatus('SDK 初始化完成，正在绑定会话...');
-          pushRuntime('session:upsert:start', 'info');
-          app.upsertSession().then(function () {
-            log('info', 'upsertSession resolved');
-            pushRuntime('session:upsert:ok', 'ok');
+          pushRuntime('session:bind:start', 'info');
+          app.bindSession().then(function () {
+            log('info', 'bindSession resolved');
+            pushRuntime('session:bind:ok', 'ok');
           }).catch(function (e) {
-            log('error', 'upsertSession failed', e);
-            setStatus('upsert 失败: ' + (e && e.message ? e.message : String(e)));
-            showRuntimeError('session:upsert', e);
+            log('error', 'bindSession failed', e);
+            setStatus('bindSession 失败: ' + (e && e.message ? e.message : String(e)));
+            showRuntimeError('session:bind', e);
           });
         });
 
@@ -789,70 +827,96 @@
           storageSessionKey = payload && payload.sessionId ? payload.sessionId : ('ext:' + sessionKey);
           migrateStoredBubbles(prevStorageSessionKey, storageSessionKey);
           restoreBubblesFromStore();
-          setStatus('会话绑定成功: ' + payload.sessionId + ' (' + payload.mode + ')，正在注册工具...');
+          setStatus('会话绑定成功: ' + payload.sessionId + ' (' + payload.mode + ')，正在注册连接对象...');
           pushRuntime('tools:register:start', 'info');
 
-          Promise.all([
-            app.registerTool(
-              {
-                name: 'bubble_center_create',
-                description: '在左侧气泡中心创建一个气泡',
-                inputSchema: {
-                  type: 'object',
-                  properties: {
-                    text: { type: 'string', description: '气泡文本，最大 28 字符' },
-                    size: { type: 'number', description: '直径，40-160 像素' },
-                    color: { type: 'string', description: 'CSS 颜色，例如 #0ea5e9' },
-                    x: { type: 'number', description: '水平位置百分比，6-94' },
-                    y: { type: 'number', description: '垂直位置百分比，8-92' },
+          app.upsertConnectedObject({
+            objectType: objectRef.objectType,
+            objectIdempotencyKey: objectRef.objectIdempotencyKey,
+            displayName: '气泡中心演示对象',
+            metadata: {
+              scene: 'bubble-center',
+            },
+          }).then(function () {
+            log('info', 'upsertConnectedObject resolved');
+            return Promise.all([
+              app.registerConnectedObjectTool({
+                objectRef: objectRef,
+                tool: {
+                  name: 'bubble_center_create',
+                  description: '在左侧气泡中心创建一个气泡',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      text: { type: 'string', description: '气泡文本，最大 28 字符' },
+                      size: { type: 'number', description: '直径，40-160 像素' },
+                      color: { type: 'string', description: 'CSS 颜色，例如 #0ea5e9' },
+                      x: { type: 'number', description: '水平位置百分比，6-94' },
+                      y: { type: 'number', description: '垂直位置百分比，8-92' },
+                    },
+                    required: ['text'],
                   },
-                  required: ['text'],
                 },
-              },
-              function (args) {
-                log('info', 'tool handler invoked: bubble_center_create', args || {});
-                return Promise.resolve(addBubble(args || {}));
-              }
-            ),
-            app.registerTool(
-              {
-                name: 'bubble_center_clear',
-                description: '清空左侧气泡中心所有气泡',
-                inputSchema: {
-                  type: 'object',
-                  properties: {},
+              }),
+              app.registerConnectedObjectTool({
+                objectRef: objectRef,
+                tool: {
+                  name: 'bubble_center_clear',
+                  description: '清空左侧气泡中心所有气泡',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {},
+                  },
                 },
-              },
-              function () {
-                log('info', 'tool handler invoked: bubble_center_clear');
-                return Promise.resolve(clearBubbles());
-              }
-            ),
-          ])
-            .then(function () {
-              log('info', 'tool registration completed', {
-                tools: ['bubble_center_create', 'bubble_center_clear'],
-              });
-              pushRuntime('tools:register:ok', 'ok', ['bubble_center_create', 'bubble_center_clear']);
-              setStatus('工具注册完成，可在会话中请求创建气泡');
-              return sendIntroMessageOnce();
-            })
-            .catch(function (e) {
-              log('error', 'tool registration failed', e);
-              setStatus('工具注册失败: ' + (e && e.message ? e.message : String(e)));
-              showRuntimeError('tools:register', e);
+              }),
+            ]);
+          }).then(function () {
+            log('info', 'tool registration completed', {
+              tools: ['bubble_center_create', 'bubble_center_clear'],
             });
+            pushRuntime('tools:register:ok', 'ok', ['bubble_center_create', 'bubble_center_clear']);
+            setStatus('工具注册完成，可在会话中请求创建气泡');
+            return sendIntroMessageOnce();
+          }).catch(function (e) {
+            log('error', 'connected object setup failed', e);
+            setStatus('连接对象设置失败: ' + (e && e.message ? e.message : String(e)));
+            showRuntimeError('tools:register', e);
+          });
         });
 
-        app.on('tool-call', function (payload) {
-          log('info', 'sdk event: tool-call', payload);
+        app.on('connected-object-tool-call', function (payload) {
+          log('info', 'sdk event: connected-object-tool-call', payload);
           pushRuntime('tool:call', 'info', {
             toolName: payload && payload.toolName,
             callId: payload && payload.callId,
           });
-          if (payload && payload.toolName) {
-            setStatus('收到工具调用: ' + payload.toolName);
+          if (!payload || !payload.toolName) {
+            return;
           }
+
+          var resultPromise;
+          if (payload.toolName === 'bubble_center_create') {
+            resultPromise = Promise.resolve(addBubble(resolveToolArgs(payload)));
+          } else if (payload.toolName === 'bubble_center_clear') {
+            resultPromise = Promise.resolve(clearBubbles());
+          } else {
+            resultPromise = Promise.resolve({ ok: false, reason: 'unknown tool ' + payload.toolName });
+          }
+
+          resultPromise.then(function (result) {
+            return app.reportConnectedObjectToolResult({
+              objectRef: payload.objectRef || objectRef,
+              callId: payload.callId,
+              ok: !!result.ok,
+              result: result,
+              errorMessage: result.ok ? undefined : (result.reason || 'tool failed'),
+            });
+          }).then(function () {
+            setStatus('收到工具调用并已回传: ' + payload.toolName);
+          }).catch(function (e) {
+            setStatus('工具处理失败: ' + (e && e.message ? e.message : String(e)));
+            showRuntimeError('tool:call', e, payload);
+          });
         });
 
         app.on('error', function (payload) {

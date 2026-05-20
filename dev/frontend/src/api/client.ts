@@ -721,7 +721,7 @@ export function del(endpoint: string): Promise<void> {
  * SSE 流式请求
  */
 export interface SSEOptions {
-  lastEventId: number
+  lastEventId?: number
   onMessage: (data: unknown) => void
   onError?: (error: Error) => void
   onDone?: (stopReason?: 'stop' | 'length' | 'error') => void
@@ -741,14 +741,14 @@ export function requestSSE(
 
   const headers: Record<string, string> = {
     'Accept': 'text/event-stream',
-    'Last-Event-ID': String(options.lastEventId),
   }
 
   let activeController: AbortController | null = null
   let closed = false
   let attempt = 0
   let receivedDone = false
-  let lastSeenEventId = options.lastEventId
+  let lastSeenEventId = options.lastEventId ?? -1
+  let hasLastEventId = typeof options.lastEventId === 'number'
   const maxRetries = options.maxRetries ?? 6
   const retryBaseDelayMs = options.retryBaseDelayMs ?? 800
   const retryMaxDelayMs = options.retryMaxDelayMs ?? 8000
@@ -795,7 +795,9 @@ export function requestSSE(
 
     const requestHeaders: Record<string, string> = {
       ...headers,
-      'Last-Event-ID': String(lastSeenEventId),
+    }
+    if (hasLastEventId) {
+      requestHeaders['Last-Event-ID'] = String(lastSeenEventId)
     }
 
     fetch(url, {
@@ -841,6 +843,7 @@ export function requestSSE(
 
           if (currentEventId !== null && Number.isFinite(currentEventId) && currentEventId > lastSeenEventId) {
             lastSeenEventId = currentEventId
+            hasLastEventId = true
           }
 
           try {

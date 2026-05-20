@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
 import { CapabilityGatewayService } from './capability-gateway.service';
 import { CapabilityHttpError, SshCapabilityExecutionAuthService } from '../ssh/services/ssh-capability-execution-auth.service';
+import { SshConnectionPoolService } from '../ssh/services/ssh-connection-pool.service';
 
 @Public()
 @Controller('capabilities')
@@ -12,6 +13,7 @@ export class CapabilityController {
   constructor(
     private readonly capabilityGatewayService: CapabilityGatewayService,
     private readonly capabilityExecutionAuthService: SshCapabilityExecutionAuthService,
+    private readonly sshConnectionPoolService: SshConnectionPoolService,
   ) {}
 
   @Get('help')

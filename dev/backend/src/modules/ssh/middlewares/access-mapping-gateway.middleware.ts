@@ -16,6 +16,7 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
     .trim()
     .toLowerCase()
     .replace(/^\.+/, '');
+  private readonly configuredLoginUrl = (process.env.ACCESS_MAPPING_LOGIN_URL || '').trim();
 
   constructor(
     private readonly accessMappingService: AccessMappingService,
@@ -48,7 +49,7 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
 
     const userId = await this.authenticateViaCookieHeader(req.headers.cookie);
     if (!userId) {
-      res.status(401).send('Unauthorized');
+      this.redirectToLogin(req, res, host);
       return;
     }
 
@@ -184,6 +185,37 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
 
     const user = await this.authService.authenticateAccessToken(token);
     return user?.id || null;
+  }
+
+  private redirectToLogin(req: Request, res: Response, originalHost: string): void {
+    const loginUrl = this.buildLoginUrl(req, originalHost);
+    if (!loginUrl) {
+      res.status(401).send('Unauthorized');
+      return;
+    }
+
+    res.redirect(302, loginUrl.toString());
+  }
+
+  private buildLoginUrl(req: Request, originalHost: string): URL | null {
+    const fallbackBase = `${this.getForwardedProto(req)}://${this.domainSuffix}/login`;
+    const rawLoginUrl = this.configuredLoginUrl || fallbackBase;
+
+    let loginUrl: URL;
+    try {
+      loginUrl = new URL(rawLoginUrl);
+    } catch {
+      return null;
+    }
+
+    if (loginUrl.protocol !== 'http:' && loginUrl.protocol !== 'https:') {
+      return null;
+    }
+
+    const originalPath = req.originalUrl || req.url || '/';
+    const originalUrl = `${this.getForwardedProto(req)}://${originalHost}${originalPath}`;
+    loginUrl.searchParams.set('redirect', originalUrl);
+    return loginUrl;
   }
 
   private writeUpgradeError(socket: Socket, statusCode: number, text: string): void {

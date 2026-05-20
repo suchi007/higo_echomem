@@ -22,8 +22,6 @@ import {
   Snackbar,
   Tooltip,
 } from '@mui/material'
-import PlayArrow from '@mui/icons-material/PlayArrow'
-import Stop from '@mui/icons-material/Stop'
 import Delete from '@mui/icons-material/Delete'
 import Add from '@mui/icons-material/Add'
 import Computer from '@mui/icons-material/Computer'
@@ -37,8 +35,7 @@ import {
   createSSHEnvironment,
   deleteSSHEnvironment,
   healthCheckSSHEnvironment,
-  connectSSHEnvironment,
-  disconnectSSHEnvironment,
+  restartSSHEnvironment,
   getSSHEnvironmentAccessMappings,
   healthCheckSSHEnvironmentAccessMappings,
   healthCheckSSHEnvironmentAccessMapping,
@@ -87,10 +84,8 @@ function SandboxPage() {
   const [formData, setFormData] = useState<FormData>(initialFormData)
   const [submitting, setSubmitting] = useState(false)
   const [checkingStatus, setCheckingStatus] = useState<Record<string, boolean>>({})
-  const [connecting, setConnecting] = useState<Record<string, boolean>>({})
-  const [disconnecting, setDisconnecting] = useState<Record<string, boolean>>({})
+  const [reconnecting, setReconnecting] = useState<Record<string, boolean>>({})
   const [deleting, setDeleting] = useState<Record<string, boolean>>({})
-  const [healthStatus, setHealthStatus] = useState<Record<string, { status: string; message?: string }>>({})
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
     message: '',
@@ -105,35 +100,44 @@ function SandboxPage() {
   const [mappingChecking, setMappingChecking] = useState<Record<string, boolean>>({})
   const [mappingCheckingAll, setMappingCheckingAll] = useState(false)
   const [mappingFormData, setMappingFormData] = useState<MappingFormData>(initialMappingFormData)
+  const envSnapshotRequestSeqRef = useRef(0)
+  const envSnapshotAppliedSeqRef = useRef(0)
+  const envSnapshotPollInFlightRef = useRef(false)
+  const reconnectPolling = environments.some((env) => env.reconnectState === 'reconnecting')
 
-  // 加载 SSH 环境列表并自动进行健康检查
+  const refreshEnvironmentsSnapshot = useCallback(async (mode: 'interactive' | 'poll' = 'interactive') => {
+    if (mode === 'poll' && envSnapshotPollInFlightRef.current) {
+      return null
+    }
+
+    const requestSeq = ++envSnapshotRequestSeqRef.current
+    if (mode === 'poll') {
+      envSnapshotPollInFlightRef.current = true
+    }
+
+    try {
+      const data = await getSSHEnvironments()
+      if (requestSeq < envSnapshotAppliedSeqRef.current) {
+        return null
+      }
+
+      envSnapshotAppliedSeqRef.current = requestSeq
+      setEnvironments(data)
+      return data
+    } finally {
+      if (mode === 'poll') {
+        envSnapshotPollInFlightRef.current = false
+      }
+    }
+  }, [])
+
+  // 加载 SSH 环境列表（主状态仅由后端快照驱动）
   const loadEnvironments = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await getSSHEnvironments()
-      setEnvironments(data)
-
-      // 自动对每个环境进行健康检查
-      if (data.length > 0) {
-        const checkPromises = data.map(async (env) => {
-          setCheckingStatus(prev => ({ ...prev, [env.id]: true }))
-          try {
-            const result = await healthCheckSSHEnvironment(env.id)
-            setHealthStatus(prev => ({
-              ...prev,
-              [env.id]: { status: result.status, message: result.message }
-            }))
-          } catch (error) {
-            console.error(`健康检查失败 (${env.id}):`, error)
-            setHealthStatus(prev => ({
-              ...prev,
-              [env.id]: { status: 'error', message: '健康检查失败' }
-            }))
-          } finally {
-            setCheckingStatus(prev => ({ ...prev, [env.id]: false }))
-          }
-        })
-        await Promise.all(checkPromises)
+      const data = await refreshEnvironmentsSnapshot('interactive')
+      if (!data) {
+        return
       }
     } catch (error) {
       console.error('加载 SSH 环境失败:', error)
@@ -142,6 +146,22 @@ function SandboxPage() {
       setLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (!reconnectPolling) {
+      return
+    }
+
+    const timer = window.setInterval(() => {
+      void refreshEnvironmentsSnapshot('poll').catch((error) => {
+        console.error('重连状态刷新失败:', error)
+      })
+    }, 3000)
+
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [refreshEnvironmentsSnapshot, reconnectPolling])
 
   useEffect(() => {
     // 防止 React Strict Mode 导致的重复请求，同时确保页面切换时能重新加载
@@ -204,23 +224,12 @@ function SandboxPage() {
       showSnackbar('SSH 环境已删除', 'success')
       // 立即从列表中移除，不等待重新加载
       setEnvironments(prev => prev.filter(env => env.id !== id))
-      // 同时清除该环境的健康状态
-      setHealthStatus(prev => {
-        const newStatus = { ...prev }
-        delete newStatus[id]
-        return newStatus
-      })
     } catch (error) {
       console.error('删除 SSH 环境失败:', error)
       showSnackbar(error instanceof ApiError ? error.message : '删除失败', 'error')
       // 如果是 404 错误，说明环境已经被删除，也从列表中移除
       if (error instanceof ApiError && error.code === 40400) {
         setEnvironments(prev => prev.filter(env => env.id !== id))
-        setHealthStatus(prev => {
-          const newStatus = { ...prev }
-          delete newStatus[id]
-          return newStatus
-        })
       }
     } finally {
       setDeleting(prev => ({ ...prev, [id]: false }))
@@ -231,58 +240,41 @@ function SandboxPage() {
     setCheckingStatus(prev => ({ ...prev, [id]: true }))
     try {
       const result = await healthCheckSSHEnvironment(id)
-      // 只更新当前卡片的健康状态，不刷新整个列表
-      setHealthStatus(prev => ({
-        ...prev,
-        [id]: { status: result.status, message: result.message }
-      }))
       showSnackbar(`健康状态: ${getStatusText(result.status)}`, result.status === 'healthy' ? 'success' : 'error')
     } catch (error) {
       console.error('健康检查失败:', error)
-      // 更新为错误状态
-      setHealthStatus(prev => ({
-        ...prev,
-        [id]: { status: 'error', message: '健康检查失败' }
-      }))
       showSnackbar('健康检查失败', 'error')
     } finally {
       setCheckingStatus(prev => ({ ...prev, [id]: false }))
     }
   }
 
-  const handleConnect = async (id: string) => {
-    setConnecting(prev => ({ ...prev, [id]: true }))
+  const handleForceReconnect = async (id: string) => {
+    setReconnecting(prev => ({ ...prev, [id]: true }))
+    const startedAtIso = new Date().toISOString()
+    setEnvironments((prev) =>
+      prev.map((env) =>
+        env.id === id
+          ? {
+              ...env,
+              status: 'reconnecting',
+              reconnectState: 'reconnecting',
+              reconnectStartedAt: startedAtIso,
+              reconnectingDurationSeconds: 0,
+            }
+          : env,
+      ),
+    )
     try {
-      const result = await connectSSHEnvironment(id)
+      const result = await restartSSHEnvironment(id)
       showSnackbar(result.message, 'success')
-      // 更新健康状态为已连接，不刷新整个列表
-      setHealthStatus(prev => ({
-        ...prev,
-        [id]: { status: 'healthy', message: 'SSH连接已建立' }
-      }))
+      await loadEnvironments()
     } catch (error) {
-      console.error('连接失败:', error)
-      showSnackbar(error instanceof ApiError ? error.message : '连接失败', 'error')
+      console.error('强制重连失败:', error)
+      await loadEnvironments()
+      showSnackbar(error instanceof ApiError ? error.message : '强制重连失败', 'error')
     } finally {
-      setConnecting(prev => ({ ...prev, [id]: false }))
-    }
-  }
-
-  const handleDisconnect = async (id: string) => {
-    setDisconnecting(prev => ({ ...prev, [id]: true }))
-    try {
-      const result = await disconnectSSHEnvironment(id)
-      showSnackbar(result.message, 'success')
-      // 更新健康状态为断开
-      setHealthStatus(prev => ({
-        ...prev,
-        [id]: { status: 'disconnected', message: 'SSH连接已断开' }
-      }))
-    } catch (error) {
-      console.error('断开连接失败:', error)
-      showSnackbar(error instanceof ApiError ? error.message : '断开连接失败', 'error')
-    } finally {
-      setDisconnecting(prev => ({ ...prev, [id]: false }))
+      setReconnecting(prev => ({ ...prev, [id]: false }))
     }
   }
 
@@ -402,13 +394,13 @@ function SandboxPage() {
   const getStatusText = (status: string) => {
     const statusMap: Record<string, string> = {
       healthy: '健康',
+      reconnecting: '重连中',
+      dead: '死链',
+      fault: '故障',
       unhealthy: '异常',
       disconnected: '未连接',
       degraded: '性能下降',
       unknown: '未知',
-      CONNECTED: '已连接',
-      DISCONNECTED: '未连接',
-      ERROR: '错误',
       ACTIVE: '可用',
       INACTIVE: '已停用',
       active: '可用',
@@ -420,14 +412,16 @@ function SandboxPage() {
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'CONNECTED':
       case 'healthy':
         return { bg: 'rgba(46, 125, 50, 0.12)', color: '#2E7D32' }
-      case 'DISCONNECTED':
+      case 'reconnecting':
+        return { bg: 'rgba(237, 108, 2, 0.12)', color: '#ED6C02' }
+      case 'dead':
+      case 'fault':
+        return { bg: 'rgba(179, 38, 30, 0.12)', color: '#B3261E' }
       case 'disconnected':
       case 'unknown':
         return { bg: 'rgba(158, 158, 158, 0.12)', color: '#757575' }
-      case 'ERROR':
       case 'error':
       case 'unhealthy':
         return { bg: 'rgba(179, 38, 30, 0.12)', color: '#B3261E' }
@@ -442,6 +436,20 @@ function SandboxPage() {
       default:
         return { bg: 'rgba(158, 158, 158, 0.12)', color: '#757575' }
     }
+  }
+
+  const formatDuration = (seconds: number) => {
+    const normalized = Math.max(0, seconds)
+    const h = Math.floor(normalized / 3600)
+    const m = Math.floor((normalized % 3600) / 60)
+    const s = normalized % 60
+    if (h > 0) {
+      return `${h}h ${m}m ${s}s`
+    }
+    if (m > 0) {
+      return `${m}m ${s}s`
+    }
+    return `${s}s`
   }
 
   return (
@@ -518,14 +526,21 @@ function SandboxPage() {
           sx={{
             display: 'grid',
             gap: 2,
-            // Use container width, not viewport breakpoints, to decide card columns.
-            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
+            // auto-fit collapses empty tracks so small card counts do not leave phantom columns.
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 360px))',
+            justifyContent: 'start',
           }}
         >
           {environments.map((env) => {
-            // 优先显示健康检查状态，如果没有则显示环境状态
-            const healthInfo = healthStatus[env.id]
-            const displayStatus = healthInfo?.status || env.status
+            const reconnectDurationSeconds =
+              env.reconnectState === 'reconnecting'
+                ? Math.max(0, env.reconnectingDurationSeconds || 0)
+                : 0
+
+            const displayStatus =
+              env.reconnectState === 'reconnecting'
+                ? 'reconnecting'
+                : env.status
             const statusColor = getStatusColor(displayStatus)
             return (
               <Card
@@ -570,6 +585,21 @@ function SandboxPage() {
                             fontWeight: 500,
                           }}
                         />
+                        {env.reconnectState === 'reconnecting' && (
+                          <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: '#ED6C02' }}>
+                            已重连 {formatDuration(reconnectDurationSeconds)}
+                          </Typography>
+                        )}
+                        {reconnectPolling && env.reconnectState === 'reconnecting' && (
+                          <Typography variant="caption" sx={{ display: 'block', mt: 0.25, color: '#757575' }}>
+                            状态每 3 秒自动刷新
+                          </Typography>
+                        )}
+                        {env.reconnectState === 'dead' && (
+                          <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: '#B3261E' }}>
+                            自动重连已停止，请点击强制重连
+                          </Typography>
+                        )}
                       </Box>
                       <IconButton
                         size="small"
@@ -600,6 +630,12 @@ function SandboxPage() {
                       <Typography variant="body2" color="text.secondary">
                         创建时间: {new Date(env.createdAt).toLocaleDateString('zh-CN')}
                       </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        最后活跃: {env.lastActiveAt ? new Date(env.lastActiveAt).toLocaleString('zh-CN') : '暂无'}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        最后检查: {env.lastCheckAt ? new Date(env.lastCheckAt).toLocaleString('zh-CN') : '暂无'}
+                      </Typography>
                     </Stack>
 
                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
@@ -627,79 +663,32 @@ function SandboxPage() {
                         </Button>
                       </Tooltip>
 
-                      {/* 健康检查未完成时显示禁用状态，避免按钮闪烁 */}
-                      {!healthStatus[env.id] && checkingStatus[env.id] ? (
-                        <Button
-                          variant="outlined"
-                          fullWidth
-                          disabled
-                          sx={{
-                            borderRadius: 2,
-                            height: 40,
-                            borderColor: '#6750A4',
-                            color: '#6750A4',
-                            opacity: 0.7,
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          <CircularProgress size={20} sx={{ color: '#6750A4', mr: 1 }} />
-                          检测中...
-                        </Button>
-                      ) : displayStatus === 'CONNECTED' || displayStatus === 'healthy' ? (
-                        <Button
-                          variant="outlined"
-                          startIcon={disconnecting[env.id] ? undefined : <Stop />}
-                          fullWidth
-                          onClick={() => handleDisconnect(env.id)}
-                          disabled={disconnecting[env.id]}
-                          sx={{
-                            borderRadius: 2,
-                            borderColor: '#B3261E',
-                            color: '#B3261E',
-                            height: 40,
-                            whiteSpace: 'nowrap',
-                            '&.Mui-disabled': {
-                              borderColor: '#B3261E',
-                              color: '#B3261E',
-                              opacity: 0.7,
-                            },
-                          }}
-                        >
-                          {disconnecting[env.id] ? (
-                            <CircularProgress size={20} sx={{ color: '#B3261E' }} />
-                          ) : (
-                            '断开'
-                          )}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="contained"
-                          startIcon={connecting[env.id] ? undefined : <PlayArrow />}
-                          fullWidth
-                          onClick={() => handleConnect(env.id)}
-                          disabled={connecting[env.id]}
-                          sx={{
-                            borderRadius: 2,
+                      <Button
+                        variant="contained"
+                        fullWidth
+                        onClick={() => handleForceReconnect(env.id)}
+                        disabled={reconnecting[env.id]}
+                        sx={{
+                          borderRadius: 2,
+                          background: 'linear-gradient(135deg, #6750A4 0%, #21005D 100%)',
+                          whiteSpace: 'nowrap',
+                          '&:hover': {
+                            background: 'linear-gradient(135deg, #7B61B5 0%, #3A1860 100%)',
+                          },
+                          height: 40,
+                          '&.Mui-disabled': {
                             background: 'linear-gradient(135deg, #6750A4 0%, #21005D 100%)',
-                            whiteSpace: 'nowrap',
-                            '&:hover': {
-                              background: 'linear-gradient(135deg, #7B61B5 0%, #3A1860 100%)',
-                            },
-                            height: 40,
-                            '&.Mui-disabled': {
-                              background: 'linear-gradient(135deg, #6750A4 0%, #21005D 100%)',
-                              color: 'white',
-                              opacity: 0.7,
-                            },
-                          }}
-                        >
-                          {connecting[env.id] ? (
-                            <CircularProgress size={20} sx={{ color: 'white' }} />
-                          ) : (
-                            '连接'
-                          )}
-                        </Button>
-                      )}
+                            color: 'white',
+                            opacity: 0.7,
+                          },
+                        }}
+                      >
+                        {reconnecting[env.id] ? (
+                          <CircularProgress size={20} sx={{ color: 'white' }} />
+                        ) : (
+                          '强制重连'
+                        )}
+                      </Button>
                     </Box>
 
                     <Box

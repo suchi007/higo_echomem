@@ -75,4 +75,12 @@ export class SendMessageDto {
       capturedAtIso?: string;
     };
   };
+
+  @ApiPropertyOptional({
+    description: '当前消息的连接对象 ID，用于连接对象工具在本轮消息中的默认对象解析',
+    example: '5f631fe0-cdc8-4306-bac5-2aaa85ee1526',
+  })
+  @IsString()
+  @IsOptional()
+  currentConnectedObjectId?: string;
 }

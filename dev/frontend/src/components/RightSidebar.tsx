@@ -19,6 +19,7 @@ import {
 import Person from '@mui/icons-material/Person'
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong'
 import AccountTree from '@mui/icons-material/AccountTree'
+import DeviceHub from '@mui/icons-material/DeviceHub'
 import Close from '@mui/icons-material/Close'
 import Logout from '@mui/icons-material/Logout'
 import ExpandMore from '@mui/icons-material/ExpandMore'
@@ -26,6 +27,8 @@ import ExpandLess from '@mui/icons-material/ExpandLess'
 import type { RightPanelTab } from '../types'
 import type { MessageFocus } from '../types/message'
 import type { SessionContextPathItem } from '../api'
+import { getConnectedObjects } from '../api'
+import type { ConnectedObject } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { FocusPanel } from './FocusPanel'
@@ -103,6 +106,8 @@ function RightSidebar({
             onSelect={handleSelectContextPath}
           />
         )
+      case 'objects':
+        return <ConnectedObjectsPanel />
       default:
         return null
     }
@@ -118,6 +123,8 @@ function RightSidebar({
           : '聚焦'
       case 'context':
         return '上下文'
+      case 'objects':
+        return '连接对象'
       default:
         return '工具面板'
     }
@@ -225,6 +232,17 @@ function RightSidebar({
               },
             }}
           />
+          <Tab
+            value="objects"
+            icon={<DeviceHub sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
         </Tabs>
       )}
 
@@ -264,6 +282,121 @@ function RightSidebar({
     >
       {drawerContent}
     </Drawer>
+  )
+}
+
+function ConnectedObjectsPanel() {
+  const [items, setItems] = useState<ConnectedObject[]>([])
+  const [loading, setLoading] = useState(true)
+  const [currentConnectedObjectId, setCurrentConnectedObjectId] = useState<string | null>(
+    () => (window as Window & { __higoCurrentConnectedObjectId?: string | null }).__higoCurrentConnectedObjectId ?? null,
+  )
+
+  useEffect(() => {
+    let active = true
+
+    const load = async () => {
+      try {
+        const result = await getConnectedObjects()
+        if (active) {
+          setItems(result.items || [])
+        }
+      } finally {
+        if (active) {
+          setLoading(false)
+        }
+      }
+    }
+
+    void load()
+    const timer = window.setInterval(() => {
+      void load()
+    }, 15000)
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleCurrentConnectedObjectChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ connectedObjectId?: string | null }>).detail
+      setCurrentConnectedObjectId(detail?.connectedObjectId ?? null)
+    }
+
+    window.addEventListener('session:currentConnectedObjectChanged', handleCurrentConnectedObjectChanged)
+    return () => {
+      window.removeEventListener('session:currentConnectedObjectChanged', handleCurrentConnectedObjectChanged)
+    }
+  }, [])
+
+  if (loading) {
+    return <Typography variant="body2" color="text.secondary">正在加载连接对象...</Typography>
+  }
+
+  if (items.length === 0) {
+    return <Typography variant="body2" color="text.secondary">暂无连接对象。</Typography>
+  }
+
+  return (
+    <List dense disablePadding>
+      {items.map((item) => {
+        const statusColor =
+          item.state === 'online' ? '#2E7D32' : item.state === 'stale' ? '#B26A00' : '#B3261E'
+        const statusText =
+          item.state === 'online' ? '在线' : item.state === 'stale' ? '失联' : '待清理'
+
+        return (
+          <ListItem key={item.id} disablePadding sx={{ mb: 0.75 }}>
+            <Paper
+              elevation={0}
+              sx={{
+                width: '100%',
+                p: 1.25,
+                borderRadius: 2,
+                border: '1px solid',
+                borderColor: 'divider',
+                bgcolor: 'surface.main',
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography variant="subtitle2" sx={{ color: '#21005D', minWidth: 0, flex: 1 }} noWrap>
+                  {item.displayName || item.objectIdempotencyKey}
+                </Typography>
+                {currentConnectedObjectId === item.id && (
+                  <Box
+                    sx={{
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: 1,
+                      border: '1px solid',
+                      borderColor: '#1E88E5',
+                      bgcolor: '#E3F2FD',
+                      color: '#1565C0',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ display: 'block', fontWeight: 600, lineHeight: 1.2 }}>
+                      当前
+                    </Typography>
+                  </Box>
+                )}
+              </Box>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>
+                {item.objectType}
+              </Typography>
+              <Typography variant="caption" sx={{ color: statusColor, display: 'block', mt: 0.5 }}>
+                {statusText}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>
+                {item.objectIdempotencyKey}
+              </Typography>
+            </Paper>
+          </ListItem>
+        )
+      })}
+    </List>
   )
 }
 

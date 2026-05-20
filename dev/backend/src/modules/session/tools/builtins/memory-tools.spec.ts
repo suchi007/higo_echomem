@@ -310,4 +310,52 @@ describe('Memory tools', () => {
       expect.stringContaining('/api/ssh-environments/env-1/files/home/user/report.pptx'),
     );
   });
+
+  it('focus_update accepts mapped app uri', async () => {
+    process.env.BASE_DOMAIN = 'higooffice.ai';
+
+    const mockService: any = {
+      getLatestSeqByContext: jest.fn().mockResolvedValue(5),
+      updateMessageFocus: jest.fn().mockResolvedValue(undefined),
+    };
+
+    setFocusUpdateMessageService(mockService);
+
+    const { result } = focusUpdateExecutor(
+      {
+        purpose: '聚焦映射应用',
+        uri: 'https://preview-abcdef1234.higooffice.ai/dashboard',
+      },
+      { sessionId: 's1', contextPath: '/planner', seq: 9, data: {} },
+    );
+
+    const rsp = await result;
+    expect(rsp.success).toBe(true);
+    expect(rsp.focus.type).toBe('mapped_app');
+    expect(mockService.updateMessageFocus).toHaveBeenCalled();
+  });
+
+  it('focus_update rejects non-compliant uri', async () => {
+    process.env.BASE_DOMAIN = 'higooffice.ai';
+
+    const mockService: any = {
+      getLatestSeqByContext: jest.fn().mockResolvedValue(5),
+      updateMessageFocus: jest.fn().mockResolvedValue(undefined),
+    };
+
+    setFocusUpdateMessageService(mockService);
+
+    const { result } = focusUpdateExecutor(
+      {
+        purpose: '聚焦外部网址',
+        uri: 'https://example.com/anything',
+      },
+      { sessionId: 's1', contextPath: '/planner', seq: 9, data: {} },
+    );
+
+    await expect(result).rejects.toThrow(
+      'FOCUS_INVALID_URI: uri must be ssh file resource or mapped app domain',
+    );
+    expect(mockService.updateMessageFocus).not.toHaveBeenCalled();
+  });
 });

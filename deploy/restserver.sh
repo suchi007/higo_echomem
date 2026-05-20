@@ -597,6 +597,11 @@ db_init() {
     
     ensure_working_dir
     ensure_env_file
+
+    export ENV_FILE_ABSPATH="$WORKING_DIR/.env"
+    set -a
+    source "$WORKING_DIR/.env"
+    set +a
     
     cd "$BACKEND_DIR"
     
@@ -614,6 +619,11 @@ db_migrate() {
     
     ensure_working_dir
     ensure_env_file
+
+    export ENV_FILE_ABSPATH="$WORKING_DIR/.env"
+    set -a
+    source "$WORKING_DIR/.env"
+    set +a
     
     cd "$BACKEND_DIR"
     npm run migration:run

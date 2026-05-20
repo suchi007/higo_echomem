@@ -13,10 +13,6 @@ export interface Session {
   isFavorite: boolean
   sshEnvironmentId?: string
   workDirectory?: string
-  sessionType?: 'normal' | 'embedded'
-  embedSource?: string
-  externalSessionKey?: string
-  readonlyInMain?: boolean
 }
 
 // ==================== 消息 (Message) ====================
@@ -96,12 +92,21 @@ export interface NetworkEnvironment {
 export interface SSHEnvironment {
   id: string
   name: string
-  networkEnvironmentId: string
+  networkEnvironmentId?: string | null
   host: string
   port: number
   username: string
   authType: 'password' | 'key'
-  status: 'CONNECTED' | 'DISCONNECTED' | 'ERROR'
+  status: 'healthy' | 'disconnected' | 'reconnecting' | 'dead' | 'fault'
+  lastConnectSuccessAt?: string | null
+  lastActiveAt?: string | null
+  lastCheckAt?: string | null
+  reconnectState?: 'idle' | 'reconnecting' | 'dead'
+  reconnectStartedAt?: string | null
+  reconnectingDurationSeconds?: number
+  reconnectFailureCount?: number
+  reconnectNextAttemptAt?: string | null
+  reconnectLastError?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -128,7 +133,7 @@ export interface UpdateSSHEnvironmentRequest {
 
 export interface HealthCheckResponse {
   id: string
-  status: 'healthy' | 'unhealthy' | 'disconnected' | 'degraded' | 'unknown'
+  status: 'healthy' | 'unhealthy' | 'disconnected' | 'degraded' | 'unknown' | 'reconnecting' | 'dead' | 'fault'
   latency?: number
   lastCheck?: string
   issues?: string[]
@@ -234,6 +239,8 @@ export interface ErrorResponse {
 export interface SendMessageRequest {
   content?: string
   images?: string[]
+  /** 当前消息的连接对象 ID（用于连接对象工具的默认对象解析） */
+  currentConnectedObjectId?: string
   /**
    * 向新翻页/发送消息时使用
    * - 传入数字：获取比该 seq 更新的消息（不包含该 seq）
@@ -272,33 +279,6 @@ export interface CreateSessionRequest {
   workDirectory?: string
 }
 
-export interface UpsertEmbeddedSessionRequest {
-  externalSessionKey: string
-  embedSource: string
-  title?: string
-  metadata?: Record<string, unknown>
-}
-
-export interface UpsertEmbeddedSessionResponse extends Session {
-  mode: 'existing' | 'created'
-}
-
-export interface RegisterEmbeddedSessionToolRequest {
-  name: string
-  description: string
-  inputSchema?: Record<string, unknown>
-}
-
-export interface ReportEmbeddedToolResultRequest {
-  callId: string
-  ok: boolean
-  result?: unknown
-  error?: {
-    message?: string
-  }
-  errorMessage?: string
-}
-
 export interface SessionContextPathItem {
   contextPath: string
   parentContextPath?: string
@@ -312,6 +292,79 @@ export interface SessionContextPathItem {
 export interface SessionContextPathsResponse {
   items: SessionContextPathItem[]
   defaultContextPath: string
+}
+
+// ==================== 连接对象 (Connected Object) ====================
+
+export interface ConnectedObject {
+  id: string
+  objectType: string
+  objectIdempotencyKey: string
+  displayName: string
+  metadata?: Record<string, unknown> | null
+  state: 'online' | 'stale' | 'offline_pending_cleanup'
+  lastHeartbeatAt?: string
+  staleAt?: string
+  cleanupAt?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface ConnectedObjectsResponse {
+  items: ConnectedObject[]
+}
+
+export interface UpsertConnectedObjectRequest {
+  objectType: string
+  objectIdempotencyKey: string
+  displayName?: string
+  /** 连接对象可执行能力的一句话说明，建议不超过 150 字 */
+  operationSummary?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface UpsertConnectedObjectResponse extends ConnectedObject {
+  mode: 'existing' | 'created'
+}
+
+export interface RegisterConnectedObjectToolRequest {
+  name: string
+  description: string
+  inputSchema?: Record<string, unknown>
+}
+
+export interface ConnectedObjectToolGuideResponse {
+  object: ConnectedObject
+  tools: Array<{
+    name: string
+    description: string
+    inputSchema?: Record<string, unknown> | null
+    enabled: boolean
+  }>
+}
+
+export interface ConnectedObjectToolCallRequest {
+  toolName: string
+  args: Record<string, unknown>
+}
+
+export interface ConnectedObjectToolCallResponse {
+  callId: string
+  status: 'completed' | 'failed'
+  toolName: string
+  object: ConnectedObject
+  result?: unknown
+  errorMessage?: string | null
+}
+
+export interface ReportConnectedObjectToolResultRequest {
+  callId: string
+  ok: boolean
+  result?: unknown
+  error?: {
+    message?: string
+  }
+  errorMessage?: string
 }
 
 export interface UpdateSessionRequest {

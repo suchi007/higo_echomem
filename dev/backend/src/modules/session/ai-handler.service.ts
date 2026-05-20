@@ -10,7 +10,6 @@ import { Repository } from 'typeorm';
 import { MessageService } from './message.service';
 import { AiService } from '../ai/ai.service';
 import { Session } from './entities/session.entity';
-import { EmbeddedSessionTool } from './entities/embedded-session-tool.entity';
 import { ToolRegistryService, registerBuiltinTools, ToolCall, ToolResult } from './tools';
 import { SshConnectionPoolService } from '../ssh/services/ssh-connection-pool.service';
 import {
@@ -25,7 +24,6 @@ import { SessionStreamFinalizerService } from './session-stream-finalizer.servic
 import {
   ToolExecutionCoordinatorService,
   EmbeddedToolInvocationHubService,
-  EmbeddedSessionToolExecutorService,
   ToolExecutionRuntimeService,
   ToolExecutionSessionStateService,
   ToolInputDispatchService,
@@ -43,6 +41,7 @@ import {
 import { AccessMappingService } from '../ssh/services/access-mapping.service';
 import { SshCapabilityMappingService } from '../ssh/services/ssh-capability-mapping.service';
 import { SshCapabilityExecutionAuthService } from '../ssh/services/ssh-capability-execution-auth.service';
+import { ConnectedObjectService } from '../connected-object/connected-object.service';
 
 /**
  * Section 类型
@@ -125,6 +124,7 @@ interface HandlerInstance {
   seq: number;
   contextPath: string;
   clientContext?: ClientContextPayload;
+  currentConnectedObjectId?: string;
   buffer: StreamingBuffer;
   completed: boolean;
   stopped: boolean;  // 用户主动停止标志
@@ -161,8 +161,6 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private aiService: AiService,
     @InjectRepository(Session)
     private sessionRepository: Repository<Session>,
-    @InjectRepository(EmbeddedSessionTool)
-    private embeddedSessionToolRepository: Repository<EmbeddedSessionTool>,
     private toolRegistry: ToolRegistryService,
     private sshConnectionPool: SshConnectionPoolService,
     private readonly toolStreamHubService: ToolStreamHubService,
@@ -171,7 +169,6 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private readonly toolMessageAssemblerService: ToolMessageAssemblerService,
     private readonly toolExecutionCoordinatorService: ToolExecutionCoordinatorService,
     private readonly embeddedToolInvocationHubService: EmbeddedToolInvocationHubService,
-    private readonly embeddedSessionToolExecutorService: EmbeddedSessionToolExecutorService,
     private readonly toolExecutionRuntimeService: ToolExecutionRuntimeService,
     private readonly toolPolicyService: ToolPolicyService,
     private readonly toolExecutionSessionStateService: ToolExecutionSessionStateService,
@@ -186,6 +183,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private readonly accessMappingService?: AccessMappingService,
     private readonly sshCapabilityMappingService?: SshCapabilityMappingService,
     private readonly sshCapabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
+    private readonly connectedObjectService?: ConnectedObjectService,
   ) {}
 
   onModuleInit() {
@@ -199,52 +197,9 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this,
       this.sshCapabilityMappingService,
       this.sshCapabilityExecutionAuthService,
+      this.connectedObjectService,
     );
     this.logger.log(`Registered ${this.toolRegistry.getNames().length} builtin tools: ${this.toolRegistry.getNames().join(', ')}`);
-  }
-
-  private async syncSessionScopedTools(sessionId: string): Promise<void> {
-    const records = await this.embeddedSessionToolRepository.find({
-      where: { sessionId },
-      order: { createdAt: 'ASC' },
-    });
-
-    if (records.length === 0) {
-      this.toolRegistry.clearSessionTools(sessionId);
-      return;
-    }
-
-    this.toolRegistry.replaceSessionTools(
-      sessionId,
-      records.map((record) => {
-        const schema = (record.inputSchema as Record<string, unknown> | null) ?? null;
-        const properties =
-          schema && typeof schema.properties === 'object' && schema.properties !== null
-            ? (schema.properties as Record<string, any>)
-            : (schema as Record<string, any>) || {};
-        const required =
-          schema && Array.isArray((schema as any).required)
-            ? ((schema as any).required as string[])
-            : undefined;
-
-        return {
-        definition: {
-          type: 'function' as const,
-          function: {
-            name: record.toolName,
-            description: record.description,
-            parameters: {
-              type: 'object' as const,
-              properties,
-              required,
-            },
-            group: `embedded_session_tool:${record.toolName}`,
-          },
-        },
-        executor: this.embeddedSessionToolExecutorService.createExecutor(record.toolName),
-      };
-    }),
-    );
   }
 
   onModuleDestroy() {
@@ -262,6 +217,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     userContent: string,
     images?: string[],
     clientContext?: ClientContextPayload,
+    currentConnectedObjectId?: string,
   ): Promise<void> {
     const handlerKey = `${sessionId}:${contextPath}:${seq}`;
     this.logger.log(`[startHandler] ====== START handlerKey=${handlerKey} ======`);
@@ -278,6 +234,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       seq,
       contextPath,
       clientContext,
+      currentConnectedObjectId,
       buffer: {
         reasoning: '',
         content: '',
@@ -470,6 +427,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         userContent,
         images,
         handler.clientContext,
+        handler.currentConnectedObjectId,
       );
 
       // 循环处理：支持多轮工具调用（最多30轮防止无限循环）
@@ -483,8 +441,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           break;
         }
         
-        // 获取可用工具（内建 + 当前 session 临时工具）
-        await this.syncSessionScopedTools(sessionId);
+        // 获取可用工具（内建 + 当前 session 工具视图）
         const tools = this.toolRegistry.getDefinitions(sessionId);
 
         // 调用 AI 服务
@@ -753,7 +710,8 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     if (!previousArgsReady && currentArgsReady) {
       if (toolCallId) {
         const toolDefinition = this.toolRegistry.getDefinition(toolCall.function.name, sessionId);
-        if (toolDefinition?.function.group?.startsWith('embedded_session_tool:')) {
+        const shouldPublishSessionInvoke = toolDefinition?.function.group?.startsWith('embedded_session_tool:');
+        if (shouldPublishSessionInvoke) {
           this.embeddedToolInvocationHubService.publish({
             session_id: sessionId,
             context_path: contextPath,
@@ -867,6 +825,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           toolSubSeq,
           toolCallId,
           toolCall,
+          currentConnectedObjectId: handler.currentConnectedObjectId,
           abortSignal: handler.abortController.signal,
         },
         (subSeq, data) => this.sendUpdateEvent(handler, subSeq, data),
@@ -1292,6 +1251,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     userContent: string,
     images?: string[],
     clientContext?: ClientContextPayload,
+    currentConnectedObjectId?: string,
   ): Promise<any[]> {
     return this.contextAssemblyService.buildMessages(
       sessionId,
@@ -1300,6 +1260,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       userContent,
       images,
       clientContext,
+      currentConnectedObjectId,
     );
   }
 

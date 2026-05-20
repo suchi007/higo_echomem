@@ -1,5 +1,6 @@
 import { ToolDefinition, ToolExecutor, ToolExecutorResult } from '../tool.types';
 import { MessageService } from '../../message.service';
+import { FocusResourceType, inferFocusType, isCompliantFocusUri } from '../../focus-uri.util';
 
 interface FocusUpdateArgs {
   uri: string;
@@ -10,7 +11,7 @@ interface FocusUpdateArgs {
 
 interface MessageFocus {
   version: 1;
-  type: 'ssh_file' | 'mapped_app' | 'url';
+  type: FocusResourceType;
   uri: string;
   title?: string;
   note?: string;
@@ -62,55 +63,6 @@ export const focusUpdateDefinition: ToolDefinition = {
   },
 };
 
-function isSshFileUri(uri: string): boolean {
-  if (/^\/api\/ssh-environments\/[^/]+\/files\/.+/i.test(uri)) {
-    return true;
-  }
-
-  try {
-    const parsed = new URL(uri);
-    return /^\/api\/ssh-environments\/[^/]+\/files\/.+/i.test(parsed.pathname);
-  } catch {
-    return false;
-  }
-}
-
-function isMappedAppUri(uri: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(uri);
-  } catch {
-    return false;
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return false;
-  }
-
-  const suffix = (process.env.BASE_DOMAIN || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^\.+/, '');
-  if (!suffix) {
-    return false;
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  return host === suffix || host.endsWith(`.${suffix}`);
-}
-
-function inferFocusType(uri: string): MessageFocus['type'] {
-  if (isSshFileUri(uri)) {
-    return 'ssh_file';
-  }
-
-  if (isMappedAppUri(uri)) {
-    return 'mapped_app';
-  }
-
-  return 'url';
-}
-
 function normalizeOptionalText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') {
     return undefined;
@@ -138,6 +90,10 @@ export const focusUpdateExecutor: ToolExecutor = (args, context): ToolExecutorRe
     const normalizedUri = typeof uri === 'string' ? uri.trim() : '';
     if (!normalizedUri) {
       throw new Error('FOCUS_INVALID_URI: uri must be non-empty string');
+    }
+
+    if (!isCompliantFocusUri(normalizedUri)) {
+      throw new Error('FOCUS_INVALID_URI: uri must be ssh file resource or mapped app domain');
     }
 
     const inferredType = inferFocusType(normalizedUri);

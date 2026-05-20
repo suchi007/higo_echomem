@@ -143,6 +143,8 @@ export class SessionMessageContextService {
     clientContext?: ClientContextPayload,
     targetSnapshot?: string | ContextTargetSnapshot,
     contextPath?: string,
+    currentConnectedObjectId?: string,
+    currentConnectedObjectOperationSummary?: string,
   ): string | null {
     const hasClientContext = clientContext && typeof clientContext === 'object';
     const normalizedTargetSnapshot: ContextTargetSnapshot = typeof targetSnapshot === 'string'
@@ -154,6 +156,12 @@ export class SessionMessageContextService {
     const normalizedContextPath = typeof contextPath === 'string' && contextPath.trim()
       ? contextPath.trim().slice(0, 255)
       : '/';
+    const normalizedConnectedObjectId = typeof currentConnectedObjectId === 'string' && currentConnectedObjectId.trim()
+      ? currentConnectedObjectId.trim().slice(0, 128)
+      : '';
+    const normalizedConnectedObjectOperationSummary = typeof currentConnectedObjectOperationSummary === 'string'
+      ? currentConnectedObjectOperationSummary.replace(/\s+/g, ' ').trim().slice(0, 150)
+      : '';
 
     const normalizeString = (value: unknown, maxLength = 120): string | undefined => {
       if (typeof value !== 'string') {
@@ -174,11 +182,9 @@ export class SessionMessageContextService {
       lines.push(contextPathConstraint);
     }
 
-    if (normalizedTarget) {
-      lines.push(`当前目标：${normalizedTarget}`);
-    } else {
-      lines.push('当前目标：未设置。');
-    }
+    lines.push(`当前目标(context_target_update)：${normalizedTarget || '未设置。'}`);
+    lines.push(`当前连接对象(connected_object)：${normalizedConnectedObjectId || '未设置。'}`);
+    lines.push(`当前连接对象能力简介(connected_object_operation_summary)：${normalizedConnectedObjectOperationSummary || '未设置。'}`);
 
     lines.push('上下文环境信息：');
 

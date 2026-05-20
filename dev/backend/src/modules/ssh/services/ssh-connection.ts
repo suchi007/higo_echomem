@@ -596,7 +596,7 @@ export class SSHConnection extends EventEmitter {
     }
 
     try {
-      const result = await this.exec('true');
+      const result = await this.exec('echo higo_health_check');
       return result.code === 0;
     } catch {
       return false;

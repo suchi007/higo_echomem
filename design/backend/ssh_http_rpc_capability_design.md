@@ -830,22 +830,27 @@ capability gateway 不应承担：
 
 执行 ssh_execute 前注入：
 
-1. `HIGO_CAP_BASE_URL`
-2. `HIGO_CAP_AUTH_KEY`
-3. `HIGO_CAP_HELP_URL`
-4. `HIGO_CAP_TIMEOUT_MS`
-5. `HIGO_CAP_ALLOWED_METHODS`
+1. `HIGO_CAP_AUTH_KEY`
+2. `HIGO_CAP_PROPERTIES_FILE`
 
-其中 `HIGO_CAP_AUTH_KEY` 由 ssh_execute 为本次执行临时生成，平台在每次请求进入能力处理器前都必须完成认证校验。
+其中 `HIGO_CAP_AUTH_KEY` 为 session + ssh环境 + context_path 绑定的执行鉴权 key；其余能力配置写入 `HIGO_CAP_PROPERTIES_FILE` 指向的全局配置文件。
 
 示例：
 
 ```bash
-HIGO_CAP_BASE_URL="http://127.0.0.1:43127/capabilities"
 HIGO_CAP_AUTH_KEY="<redacted>"
-HIGO_CAP_HELP_URL="http://127.0.0.1:43127/capabilities/help"
-HIGO_CAP_TIMEOUT_MS="30000"
-HIGO_CAP_ALLOWED_METHODS="model.call,focus.update,sub_agent.launch"
+HIGO_CAP_PROPERTIES_FILE="~/.higo/sys/capabilities.properties"
+```
+
+`capabilities.properties` 示例：
+
+```properties
+version=1
+base_url=http\://127.0.0.1\:43127/v1/capabilities
+help_url=http\://127.0.0.1\:43127/v1/capabilities/help
+timeout_ms=30000
+allowed_methods=model.call,focus.update,sub_agent.launch
+auth_key_env=HIGO_CAP_AUTH_KEY
 ```
 
 ## 16. 调用示例
@@ -853,21 +858,24 @@ HIGO_CAP_ALLOWED_METHODS="model.call,focus.update,sub_agent.launch"
 ### 16.1 查看帮助总览
 
 ```bash
-curl -sS "$HIGO_CAP_HELP_URL" \
+HELP_URL=$(grep '^help_url=' "$HIGO_CAP_PROPERTIES_FILE" | cut -d= -f2- | sed 's/\\\\:/:/g')
+curl -sS "$HELP_URL" \
   -H "Authorization: Bearer $HIGO_CAP_AUTH_KEY"
 ```
 
 ### 16.2 查看全部路由
 
 ```bash
-curl -sS "$HIGO_CAP_BASE_URL/help/routes" \
+BASE_URL=$(grep '^base_url=' "$HIGO_CAP_PROPERTIES_FILE" | cut -d= -f2- | sed 's/\\\\:/:/g')
+curl -sS "$BASE_URL/help/routes" \
   -H "Authorization: Bearer $HIGO_CAP_AUTH_KEY"
 ```
 
 ### 16.3 调用 model.call
 
 ```bash
-curl -sS -X POST "$HIGO_CAP_BASE_URL/rpc/model.call" \
+BASE_URL=$(grep '^base_url=' "$HIGO_CAP_PROPERTIES_FILE" | cut -d= -f2- | sed 's/\\\\:/:/g')
+curl -sS -X POST "$BASE_URL/rpc/model.call" \
   -H "Authorization: Bearer $HIGO_CAP_AUTH_KEY" \
   -H "Content-Type: application/json" \
   -d '{

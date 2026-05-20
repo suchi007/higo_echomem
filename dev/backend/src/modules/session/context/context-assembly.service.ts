@@ -4,6 +4,7 @@ import { GlobalSystemPromptService } from '../global-system-prompt.service';
 import { MessageService } from '../message.service';
 import { SessionMessageContextService } from './session-message-context.service';
 import { SettingsService } from '../../settings/settings.service';
+import { ConnectedObjectService } from '../../connected-object/connected-object.service';
 
 interface ClientContextLocation {
   latitude?: number;
@@ -65,6 +66,7 @@ export class ContextAssemblyService {
     private readonly settingsService: SettingsService,
     private readonly contextBudgetService: ContextBudgetService,
     private readonly sessionMessageContextService: SessionMessageContextService,
+    private readonly connectedObjectService: ConnectedObjectService,
   ) {}
 
   async buildMessages(
@@ -74,6 +76,7 @@ export class ContextAssemblyService {
     userContent: string,
     images?: string[],
     clientContext?: ClientContextPayload,
+    currentConnectedObjectId?: string,
   ): Promise<any[]> {
     const { messages } = await this.messageService.getMessagesForContextAssembly(
       sessionId,
@@ -84,12 +87,24 @@ export class ContextAssemblyService {
     );
 
     const sessionOwnerId = await this.messageService.getSessionOwnerId(sessionId);
+    let normalizedConnectedObjectId = '';
+    if (typeof currentConnectedObjectId === 'string') {
+      const trimmedConnectedObjectId = currentConnectedObjectId.trim();
+      if (trimmedConnectedObjectId) {
+        normalizedConnectedObjectId = trimmedConnectedObjectId;
+      }
+    }
+    const currentConnectedObjectOperationSummary = sessionOwnerId && normalizedConnectedObjectId
+      ? await this.connectedObjectService.getOperationSummary(sessionOwnerId, normalizedConnectedObjectId)
+      : undefined;
     const systemMessage = await this.buildSystemMessage(sessionOwnerId);
     const latestTargetSnapshot = await this.messageService.getLatestTargetSnapshot(sessionId, contextPath, currentSeq);
     const contextPrompt = this.sessionMessageContextService.buildClientContextPrompt(
       clientContext,
       latestTargetSnapshot,
       contextPath,
+      currentConnectedObjectId,
+      currentConnectedObjectOperationSummary,
     );
 
     const currentUserMessage = this.sessionMessageContextService.toUserMessage(userContent, images || []);

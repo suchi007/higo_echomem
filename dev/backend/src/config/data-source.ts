@@ -22,15 +22,27 @@ import { ReviseAccessMappingsDomainModel1745100000000 } from '../database/migrat
 import { AddMessageFocus1745200000000 } from '../database/migrations/1745200000000-AddMessageFocus';
 import { EnforceSshEnvironmentOwnerForeignKey1745300000000 } from '../database/migrations/1745300000000-EnforceSshEnvironmentOwnerForeignKey';
 import { EnforceSshEnvironmentOwnerNotNull1745400000000 } from '../database/migrations/1745400000000-EnforceSshEnvironmentOwnerNotNull';
+import { AddSshCapabilityAuthBinding1745500000000 } from '../database/migrations/1745500000000-AddSshCapabilityAuthBinding';
+import { AddSshReconnectLifecycleFields1745600000000 } from '../database/migrations/1745600000000-AddSshReconnectLifecycleFields';
+import { AddSshEnvironmentLastActiveAt1745700000000 } from '../database/migrations/1745700000000-AddSshEnvironmentLastActiveAt';
+import { AddSshEnvironmentLastCheckAt1745800000000 } from '../database/migrations/1745800000000-AddSshEnvironmentLastCheckAt';
+import { BackfillSshEnvironmentLastCheckAt1745810000000 } from '../database/migrations/1745810000000-BackfillSshEnvironmentLastCheckAt';
+import { AddConnectedObjects1745900000000 } from '../database/migrations/1745900000000-AddConnectedObjects';
+import { DropLegacySessionEmbedFields1746000000000 } from '../database/migrations/1746000000000-DropLegacySessionEmbedFields';
 
 const dbType = process.env.DB_TYPE || 'sqlite';
+const sqliteDatabase = process.env.DB_DATABASE;
+
+if (dbType === 'sqlite' && !sqliteDatabase) {
+  throw new Error('DB_DATABASE is required when DB_TYPE=sqlite');
+}
 
 let dataSourceConfig: any;
 
 if (dbType === 'sqlite') {
   dataSourceConfig = {
     type: 'sqlite',
-    database: process.env.DB_DATABASE || '/root/buddy/higo2/data/database/higo_office.db',
+    database: sqliteDatabase,
     synchronize: false,
     logging: true,
     entities: ['src/**/*.entity.ts'],
@@ -58,6 +70,13 @@ if (dbType === 'sqlite') {
       AddMessageFocus1745200000000,
       EnforceSshEnvironmentOwnerForeignKey1745300000000,
       EnforceSshEnvironmentOwnerNotNull1745400000000,
+      AddSshCapabilityAuthBinding1745500000000,
+      AddSshReconnectLifecycleFields1745600000000,
+      AddSshEnvironmentLastActiveAt1745700000000,
+      AddSshEnvironmentLastCheckAt1745800000000,
+      BackfillSshEnvironmentLastCheckAt1745810000000,
+      AddConnectedObjects1745900000000,
+      DropLegacySessionEmbedFields1746000000000,
     ],
   };
 } else {
@@ -95,6 +114,13 @@ if (dbType === 'sqlite') {
       AddMessageFocus1745200000000,
       EnforceSshEnvironmentOwnerForeignKey1745300000000,
       EnforceSshEnvironmentOwnerNotNull1745400000000,
+      AddSshCapabilityAuthBinding1745500000000,
+      AddSshReconnectLifecycleFields1745600000000,
+      AddSshEnvironmentLastActiveAt1745700000000,
+      AddSshEnvironmentLastCheckAt1745800000000,
+      BackfillSshEnvironmentLastCheckAt1745810000000,
+      AddConnectedObjects1745900000000,
+      DropLegacySessionEmbedFields1746000000000,
     ],
   };
 }

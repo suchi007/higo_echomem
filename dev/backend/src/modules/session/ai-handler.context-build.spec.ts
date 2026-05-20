@@ -53,13 +53,13 @@ describe('AiHandlerService context assembly', () => {
       settingsService,
       contextBudgetService,
       sessionMessageContextService,
+      { getOperationSummary: jest.fn().mockResolvedValue(undefined) } as any,
     );
 
     return new AiHandlerService(
       messageService,
       {} as any,
       {} as any,
-      { find: jest.fn().mockResolvedValue([]) } as any,
       { getNames: jest.fn(() => []) } as any,
       {} as any,
       {} as any,
@@ -68,7 +68,6 @@ describe('AiHandlerService context assembly', () => {
       { appendToolResultsToMessages: jest.fn(), resolveToolResult: jest.fn() } as any,
       { executeTools: jest.fn() } as any,
       { publish: jest.fn(), subscribe: jest.fn(() => jest.fn()) } as any,
-      { createExecutor: jest.fn() } as any,
       { execute: jest.fn() } as any,
       toolPolicyService,
       { beginExecution: jest.fn(), bindController: jest.fn(), finalizeExecution: jest.fn() } as any,

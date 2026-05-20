@@ -13,8 +13,16 @@ import { AddRefreshTokens1743400000000 } from '../database/migrations/1743400000
 import { AddInviteCodes1745000000000 } from '../database/migrations/1745000000000-AddInviteCodes';
 import { ReviseAccessMappingsDomainModel1745100000000 } from '../database/migrations/1745100000000-ReviseAccessMappingsDomainModel';
 import { AddMessageFocus1745200000000 } from '../database/migrations/1745200000000-AddMessageFocus';
+import { AddSshCapabilityAuthBinding1745500000000 } from '../database/migrations/1745500000000-AddSshCapabilityAuthBinding';
+import { AddSshReconnectLifecycleFields1745600000000 } from '../database/migrations/1745600000000-AddSshReconnectLifecycleFields';
+import { AddSshEnvironmentLastActiveAt1745700000000 } from '../database/migrations/1745700000000-AddSshEnvironmentLastActiveAt';
 
 const dbType = process.env.DB_TYPE || 'sqlite';
+const sqliteDatabase = process.env.DB_DATABASE;
+
+if (dbType === 'sqlite' && !sqliteDatabase) {
+  throw new Error('DB_DATABASE is required when DB_TYPE=sqlite');
+}
 
 // NestJS 配置
 const databaseConfig = registerAs('database', () => {
@@ -23,11 +31,11 @@ const databaseConfig = registerAs('database', () => {
   if (dbType === 'sqlite') {
     return {
       type: 'sqlite',
-      database: process.env.DB_DATABASE || '/root/buddy/higo2/data/database/higo_office.db',
-      synchronize: true, // 临时启用自动同步创建新表
+      database: sqliteDatabase,
+      synchronize: false,
       logging: true,
       entities: ['src/**/*.entity.ts'],
-      migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000],
+      migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
     };
   }
   
@@ -41,18 +49,18 @@ const databaseConfig = registerAs('database', () => {
     synchronize: false,
     logging: true,
     entities: ['src/**/*.entity.ts'],
-    migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000],
+    migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
   };
 });
 
 // TypeORM CLI 需要的 DataSource 导出
 const dataSourceConfig: any = dbType === 'sqlite' ? {
   type: 'sqlite',
-  database: process.env.DB_DATABASE || '/root/buddy/higo2/data/database/higo_office.db',
+  database: sqliteDatabase,
   synchronize: false,
   logging: true,
   entities: ['src/**/*.entity.ts'],
-  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000],
+  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
 } : {
   type: 'mysql',
   host: process.env.DB_HOST || 'localhost',
@@ -63,7 +71,7 @@ const dataSourceConfig: any = dbType === 'sqlite' ? {
   synchronize: false,
   logging: true,
   entities: ['src/**/*.entity.ts'],
-  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000],
+  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
 };
 
 export const AppDataSource = new DataSource(dataSourceConfig);

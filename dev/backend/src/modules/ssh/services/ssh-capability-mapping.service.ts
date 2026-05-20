@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { connect as connectSocket, Socket } from 'net';
+import { posix as pathPosix } from 'path';
+import type { SFTPWrapper } from 'ssh2';
 import { SshConnectionPoolService } from './ssh-connection-pool.service';
 import { SSHConnection } from './ssh-connection';
 
@@ -10,6 +12,11 @@ export interface SshCapabilityMapping {
   state: 'ready' | 'closed';
   baseUrl: string;
   helpUrl: string;
+}
+
+export interface CapabilityPropertiesSnapshot {
+  timeoutMs?: number;
+  allowedMethods?: string[];
 }
 
 interface MappingEntry {
@@ -24,6 +31,7 @@ interface MappingEntry {
   tcpHandler: (details: any, accept: () => NodeJS.ReadWriteStream, reject: () => void) => void;
   connectionClosedHandler: () => void;
   connectionErrorHandler: (error: Error) => void;
+  hasCapabilityHold: boolean;
 }
 
 @Injectable()
@@ -31,6 +39,7 @@ export class SshCapabilityMappingService implements OnModuleDestroy {
   private readonly logger = new Logger(SshCapabilityMappingService.name);
   private readonly mappings = new Map<string, MappingEntry>();
   private readonly backendPort = Number(process.env.PORT || 31020);
+  private readonly propertiesFileRelativePath = '.higo/sys/capabilities.properties';
 
   constructor(private readonly sshConnectionPoolService: SshConnectionPoolService) {}
 
@@ -147,13 +156,40 @@ export class SshCapabilityMappingService implements OnModuleDestroy {
       tcpHandler,
       connectionClosedHandler,
       connectionErrorHandler,
+      hasCapabilityHold: true,
     };
 
+    this.sshConnectionPoolService.acquireCapabilityHold(sshEnvironmentId);
+
     this.mappings.set(key, entry);
+    await this.syncCapabilityPropertiesFileForEntry(entry, {}).catch(() => undefined);
     this.logger.log(
       `Created SSH capability mapping mappingId=${mappingId} session=${sessionId} env=${sshEnvironmentId} remotePort=${remotePort}`,
     );
     return this.toPublicMapping(entry);
+  }
+
+  async updateCapabilityPropertiesFile(
+    sessionId: string,
+    sshEnvironmentId: string,
+    snapshot: CapabilityPropertiesSnapshot,
+    userId?: string,
+  ): Promise<void> {
+    const mapping = await this.ensureMapping(sessionId, sshEnvironmentId, userId);
+    const key = this.getKey(sessionId, sshEnvironmentId);
+    const entry = this.mappings.get(key);
+    if (!entry || entry.state !== 'ready') {
+      this.logger.warn(
+        `Skip capability properties file update because mapping is unavailable session=${sessionId} env=${sshEnvironmentId} mappingId=${mapping.mappingId}`,
+      );
+      return;
+    }
+
+    await this.syncCapabilityPropertiesFileForEntry(entry, snapshot);
+  }
+
+  getCapabilityPropertiesFileEnvPath(): string {
+    return `~/${this.propertiesFileRelativePath}`;
   }
 
   async removeMapping(sessionId: string, sshEnvironmentId: string): Promise<void> {
@@ -193,6 +229,174 @@ export class SshCapabilityMappingService implements OnModuleDestroy {
         `Removed SSH capability mapping mappingId=${entry.mappingId} session=${entry.sessionId} env=${entry.sshEnvironmentId} remotePort=${entry.remotePort}`,
       );
     }
+
+    if (entry.hasCapabilityHold) {
+      this.sshConnectionPoolService.releaseCapabilityHold(entry.sshEnvironmentId);
+      entry.hasCapabilityHold = false;
+    }
+  }
+
+  async refreshMappingsByEnvironment(sshEnvironmentId: string): Promise<void> {
+    const targets = Array.from(this.mappings.values()).filter((entry) => entry.sshEnvironmentId === sshEnvironmentId);
+    if (targets.length === 0) {
+      return;
+    }
+
+    for (const entry of targets) {
+      await this.teardownEntry(entry);
+    }
+
+    for (const entry of targets) {
+      try {
+        await this.ensureMapping(entry.sessionId, entry.sshEnvironmentId, entry.userId);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to refresh capability mapping after force reconnect session=${entry.sessionId} env=${entry.sshEnvironmentId}: ${String(error)}`,
+        );
+      }
+    }
+  }
+
+  private async syncCapabilityPropertiesFileForEntry(
+    entry: MappingEntry,
+    snapshot: CapabilityPropertiesSnapshot,
+  ): Promise<void> {
+    const sftp = await entry.connection.getSftp();
+    try {
+      const homeDir = await this.resolveHomeDir(sftp);
+      if (!homeDir) {
+        this.logger.warn(
+          `Skip capability properties file update because home directory cannot be resolved mappingId=${entry.mappingId}`,
+        );
+        return;
+      }
+
+      const root = this.normalizeRemotePath(homeDir);
+      const higoDir = pathPosix.join(root, '.higo');
+      const sysDir = pathPosix.join(higoDir, 'sys');
+      const propertiesFile = pathPosix.join(sysDir, 'capabilities.properties');
+      const tmpFile = `${propertiesFile}.tmp`;
+
+      await this.ensureRemoteDir(sftp, higoDir);
+      await this.ensureRemoteDir(sftp, sysDir);
+      await this.writeRemoteTextFile(sftp, tmpFile, this.buildCapabilityPropertiesText(entry, snapshot));
+      await this.renameRemotePath(sftp, tmpFile, propertiesFile);
+    } finally {
+      sftp.end();
+    }
+  }
+
+  private buildCapabilityPropertiesText(
+    entry: MappingEntry,
+    snapshot: CapabilityPropertiesSnapshot,
+  ): string {
+    const lines = [
+      '# HIGO capability runtime properties',
+      'version=1',
+      `base_url=http\\://127.0.0.1\\:${entry.remotePort}/v1/capabilities`,
+      `help_url=http\\://127.0.0.1\\:${entry.remotePort}/v1/capabilities/help`,
+    ];
+
+    if (typeof snapshot.timeoutMs === 'number' && Number.isFinite(snapshot.timeoutMs) && snapshot.timeoutMs > 0) {
+      lines.push(`timeout_ms=${Math.trunc(snapshot.timeoutMs)}`);
+    }
+
+    if (snapshot.allowedMethods && snapshot.allowedMethods.length > 0) {
+      lines.push(`allowed_methods=${snapshot.allowedMethods.join(',')}`);
+    }
+
+    lines.push('auth_key_env=HIGO_CAP_AUTH_KEY');
+    return `${lines.join('\n')}\n`;
+  }
+
+  private normalizeRemotePath(input: string): string {
+    return input.replace(/\\/g, '/');
+  }
+
+  private resolveHomeDir(sftp: SFTPWrapper): Promise<string | null> {
+    return new Promise((resolve) => {
+      sftp.realpath('.', (err, resolvedPath) => {
+        if (err || !resolvedPath) {
+          resolve(null);
+          return;
+        }
+        resolve(this.normalizeRemotePath(resolvedPath));
+      });
+    });
+  }
+
+  private statRemotePath(sftp: SFTPWrapper, remotePath: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      sftp.stat(remotePath, (err) => {
+        if (err) {
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      });
+    });
+  }
+
+  private async ensureRemoteDir(sftp: SFTPWrapper, remotePath: string): Promise<void> {
+    if (await this.statRemotePath(sftp, remotePath)) {
+      return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      sftp.mkdir(remotePath, (err) => {
+        if (!err) {
+          resolve();
+          return;
+        }
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+          resolve();
+          return;
+        }
+        reject(err);
+      });
+    });
+  }
+
+  private writeRemoteTextFile(sftp: SFTPWrapper, remotePath: string, text: string): Promise<void> {
+    const payload = Buffer.from(text, 'utf8');
+    return new Promise<void>((resolve, reject) => {
+      sftp.open(remotePath, 'w', (openErr, handle) => {
+        if (openErr || !handle) {
+          reject(openErr || new Error('Failed to open remote file'));
+          return;
+        }
+
+        sftp.write(handle, payload, 0, payload.length, 0, (writeErr) => {
+          sftp.close(handle, () => undefined);
+          if (writeErr) {
+            reject(writeErr);
+            return;
+          }
+          resolve();
+        });
+      });
+    });
+  }
+
+  private renameRemotePath(sftp: SFTPWrapper, fromPath: string, toPath: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      sftp.rename(fromPath, toPath, (renameErr) => {
+        if (!renameErr) {
+          resolve();
+          return;
+        }
+
+        sftp.unlink(toPath, () => {
+          sftp.rename(fromPath, toPath, (fallbackErr) => {
+            if (fallbackErr) {
+              reject(fallbackErr);
+              return;
+            }
+            resolve();
+          });
+        });
+      });
+    });
   }
 
   private toPublicMapping(entry: MappingEntry): SshCapabilityMapping {

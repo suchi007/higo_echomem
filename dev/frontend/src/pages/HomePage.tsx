@@ -8,7 +8,8 @@ import SessionPage from './features/SessionPage'
 import SandboxPage from './features/SandboxPage'
 import GlobalConfigPage from './features/GlobalConfigPage'
 import PromotionPage from './features/PromotionPage'
-import { getSession } from '../api'
+import { createEmbedEnvelope, isEmbedEnvelope } from '../features/embed-sdk/protocol'
+import HomeEmbedRuntime from '../features/embed-sdk/HomeEmbedRuntime'
 import type { FeatureTab, RightPanelTab } from '../types'
 import type { Session } from '../api'
 import type { MessageFocus } from '../types/message'
@@ -55,10 +56,52 @@ function HomePage() {
   const navigate = useNavigate()
   const location = useLocation()
   const routeBase: '/home' = '/home'
-  const embedMode = useMemo(() => {
+  const queryEmbedMode = useMemo(() => {
     const params = new URLSearchParams(location.search)
-    return params.has('externalSessionKey')
+    const embedParam = (params.get('embed') || '').toLowerCase()
+    return embedParam === '1' || embedParam === 'true'
   }, [location.search])
+  const [embedMode, setEmbedMode] = useState<boolean>(queryEmbedMode)
+
+  useEffect(() => {
+    const inIframe = window.parent !== window
+
+    // Not embedded context.
+    if (!inIframe) {
+      setEmbedMode(false)
+      return
+    }
+
+    // Embedded iframe is considered embed mode even without URL flags.
+    setEmbedMode(true)
+
+    const probe = createEmbedEnvelope('HIGO_FRAME_EMBED_PROBE', {
+      probeAt: Date.now(),
+    })
+
+    const handleProbeAck = (event: MessageEvent<unknown>) => {
+      if (!isEmbedEnvelope(event.data) || event.data.type !== 'HIGO_PARENT_EMBED_ACK') {
+        return
+      }
+
+      ;(window as Window & { __higoEmbedParentOrigin?: string }).__higoEmbedParentOrigin = event.origin
+      setEmbedMode(true)
+    }
+
+    window.addEventListener('message', handleProbeAck)
+    window.parent.postMessage(probe, '*')
+
+    return () => {
+      window.removeEventListener('message', handleProbeAck)
+    }
+  }, [queryEmbedMode])
+
+  useEffect(() => {
+    if (window.parent === window) {
+      setEmbedMode(queryEmbedMode)
+    }
+  }, [queryEmbedMode])
+
   const embedQueryString = useMemo(() => (embedMode ? location.search : ''), [embedMode, location.search])
   const isSessionRoute = location.pathname.startsWith(`${routeBase}/session`)
   const leftSidebarRef = useRef<LeftSidebarRef>(null)
@@ -82,7 +125,7 @@ function HomePage() {
   const [selectedFocus, setSelectedFocus] = useState<MessageFocus | undefined>(undefined)
 
   const rightSidebarOpen = rightSidebarMode !== 'closed'
-  const leftSidebarOpen = embedMode ? false : leftSidebarUserOpen
+  const leftSidebarOpen = leftSidebarUserOpen
   const leftSidebarVariant = isTablet || rightSidebarMode === 'level2' ? 'temporary' : 'persistent'
   const rightSidebarWidth =
     rightSidebarMode === 'level2'
@@ -91,11 +134,9 @@ function HomePage() {
 
   // 屏幕尺寸变化时自动调整侧边栏状态
   useEffect(() => {
-    if (!embedMode) {
-      setLeftSidebarUserOpen(!isTablet)
-    }
+    setLeftSidebarUserOpen(!isTablet)
     setRightSidebarMode(isMobile ? 'closed' : 'level1')
-  }, [embedMode, isTablet, isMobile])
+  }, [isTablet, isMobile])
 
   useEffect(() => {
     if (!canLevel2) {
@@ -117,34 +158,10 @@ function HomePage() {
   // 监听 activeSessionId 变化，及时更新标题
   useEffect(() => {
     if (activeTab === 'session') {
-      if (embedMode) {
-        if (!activeSessionId) {
-          setSessionTitle('新会话')
-          return
-        }
-
-        let active = true
-        void getSession(activeSessionId)
-          .then((session) => {
-            if (active) {
-              setSessionTitle(session.title || '新会话')
-            }
-          })
-          .catch(() => {
-            if (active) {
-              setSessionTitle('新会话')
-            }
-          })
-
-        return () => {
-          active = false
-        }
-      }
-
       const title = leftSidebarRef.current?.getActiveSessionTitle() || '新会话'
       setSessionTitle(title)
     }
-  }, [activeSessionId, activeTab, embedMode])
+  }, [activeSessionId, activeTab])
 
   useEffect(() => {
     setSelectedFocus(undefined)
@@ -305,6 +322,19 @@ function HomePage() {
     )
   }, [])
 
+  const handleEmbedNavigateToSession = useCallback((sessionId: string) => {
+    if (!sessionId || sessionId === activeSessionId) {
+      return
+    }
+
+    window.dispatchEvent(new CustomEvent('session:beforeSwitch', {
+      detail: { sessionId },
+    }))
+
+    setActiveTab('session')
+    navigate(`${routeBase}/session/${sessionId}${embedQueryString}`, { replace: true })
+  }, [activeSessionId, embedQueryString, navigate, routeBase])
+
   return (
     <Box
       sx={{
@@ -314,19 +344,24 @@ function HomePage() {
         overflow: 'hidden',
       }}
     >
-      {!embedMode && (
-        <LeftSidebar
-          ref={leftSidebarRef}
-          open={leftSidebarOpen}
-          activeTab={activeTab}
-          activeSessionId={activeSessionId}
-          onTabChange={handleTabChange}
-          onSessionClick={handleSessionClick}
-          onNewSession={handleNewSession}
-          onClose={handleCloseLeftSidebar}
-          variant={leftSidebarVariant}
-        />
-      )}
+      <HomeEmbedRuntime
+        enabled={embedMode}
+        activeSessionId={activeSessionId}
+        navigateToSession={handleEmbedNavigateToSession}
+      />
+
+      <LeftSidebar
+        ref={leftSidebarRef}
+        open={leftSidebarOpen}
+        activeTab={activeTab}
+        activeSessionId={activeSessionId}
+        showGlobalMenu={!embedMode}
+        onTabChange={handleTabChange}
+        onSessionClick={handleSessionClick}
+        onNewSession={handleNewSession}
+        onClose={handleCloseLeftSidebar}
+        variant={leftSidebarVariant}
+      />
       
       <Box
         sx={{
@@ -342,7 +377,7 @@ function HomePage() {
           title={getTitle(activeTab, sessionTitle)}
           contextPath={activeTab === 'session' ? activeContextPath : undefined}
           onResetContextPath={handleResetContextPath}
-          hideLeftToggle={embedMode}
+          hideLeftToggle={false}
           leftSidebarOpen={leftSidebarOpen}
           leftSidebarFloating={rightSidebarMode === 'level2'}
           rightSidebarMode={rightSidebarMode}

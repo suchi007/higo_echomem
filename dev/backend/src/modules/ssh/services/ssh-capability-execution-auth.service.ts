@@ -1,5 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
+import { EncryptionService } from '../../../common/services/encryption.service';
+import { SshCapabilityAuthBinding } from '../entities/ssh-capability-auth-binding.entity';
 import { SshCapabilityMappingService } from './ssh-capability-mapping.service';
 
 export class CapabilityHttpError extends Error {
@@ -35,14 +39,24 @@ interface StoredBinding extends CapabilityExecutionBinding {
 }
 
 @Injectable()
-export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
+export class SshCapabilityExecutionAuthService implements OnModuleDestroy, OnModuleInit {
   private readonly logger = new Logger(SshCapabilityExecutionAuthService.name);
   private readonly bindingByExecutionId = new Map<string, StoredBinding>();
   private readonly bindingByKeyHash = new Map<string, StoredBinding>();
   private readonly bindingByContextBindingKey = new Map<string, StoredBinding>();
   private readonly defaultAllowedMethods = ['model.call', 'model.call.await', 'focus.update', 'sub_agent.launch', 'sub_agent.await', 'sub_agent.query'];
 
-  constructor(private readonly mappingService: SshCapabilityMappingService) {}
+  constructor(
+    private readonly mappingService: SshCapabilityMappingService,
+    @InjectRepository(SshCapabilityAuthBinding)
+    private readonly bindingRepository: Repository<SshCapabilityAuthBinding>,
+    private readonly encryptionService: EncryptionService,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    const restoredBindings = await this.restoreActiveBindings();
+    await this.bootstrapCapabilityRuntimeFiles(restoredBindings);
+  }
 
   onModuleDestroy(): void {
     this.bindingByExecutionId.clear();
@@ -67,6 +81,7 @@ export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
     if (existing) {
       existing.mappingId = mapping.mappingId;
       existing.allowedMethods = Array.from(new Set([...existing.allowedMethods, ...requestedAllowedMethods]));
+      await this.persistBinding(existing);
 
       return {
         executionId: existing.executionId,
@@ -79,6 +94,36 @@ export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
         baseUrl: mapping.baseUrl,
         helpUrl: mapping.helpUrl,
       };
+    }
+
+    const existingRecord = await this.bindingRepository.findOne({
+      where: {
+        sessionId: params.sessionId,
+        sshEnvironmentId: params.sshEnvironmentId,
+        contextPath: params.contextPath,
+      },
+    });
+
+    if (existingRecord && existingRecord.status === 'active') {
+      const restored = this.hydrateFromRecord(existingRecord);
+      if (restored) {
+        restored.mappingId = mapping.mappingId;
+        restored.allowedMethods = Array.from(new Set([...restored.allowedMethods, ...requestedAllowedMethods]));
+        this.bindToMemory(restored);
+        await this.persistBinding(restored);
+
+        return {
+          executionId: restored.executionId,
+          sessionId: restored.sessionId,
+          sshEnvironmentId: restored.sshEnvironmentId,
+          contextPath: restored.contextPath,
+          mappingId: restored.mappingId,
+          allowedMethods: [...restored.allowedMethods],
+          authKey: restored.authKey,
+          baseUrl: mapping.baseUrl,
+          helpUrl: mapping.helpUrl,
+        };
+      }
     }
 
     const executionId = randomUUID();
@@ -96,9 +141,8 @@ export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
       contextBindingKey,
     };
 
-    this.bindingByExecutionId.set(executionId, binding);
-    this.bindingByKeyHash.set(keyHash, binding);
-    this.bindingByContextBindingKey.set(contextBindingKey, binding);
+    this.bindToMemory(binding);
+    await this.persistBinding(binding);
 
     return {
       executionId: binding.executionId,
@@ -177,6 +221,144 @@ export class SshCapabilityExecutionAuthService implements OnModuleDestroy {
     this.bindingByExecutionId.delete(executionId);
     this.bindingByKeyHash.delete(binding.keyHash);
     this.bindingByContextBindingKey.delete(binding.contextBindingKey);
+
+    void this.bindingRepository
+      .update({ executionId }, { status: 'revoked' })
+      .catch((error) => this.logger.warn(`Failed to revoke persisted capability binding executionId=${executionId}: ${error?.message || error}`));
+  }
+
+  private async restoreActiveBindings(): Promise<StoredBinding[]> {
+    const rows = await this.bindingRepository.find({ where: { status: 'active' } });
+    let restoredCount = 0;
+    const restoredBindings: StoredBinding[] = [];
+
+    for (const row of rows) {
+      const binding = this.hydrateFromRecord(row);
+      if (!binding) {
+        continue;
+      }
+      this.bindToMemory(binding);
+      restoredBindings.push(binding);
+      restoredCount += 1;
+    }
+
+    if (restoredCount > 0) {
+      this.logger.log(`Restored ${restoredCount} active capability auth binding(s) from persistence`);
+    }
+
+    return restoredBindings;
+  }
+
+  private async bootstrapCapabilityRuntimeFiles(bindings: StoredBinding[]): Promise<void> {
+    if (bindings.length === 0) {
+      return;
+    }
+
+    const bindingsBySessionEnv = new Map<string, { sessionId: string; sshEnvironmentId: string; allowedMethods: Set<string> }>();
+    for (const binding of bindings) {
+      const scopeKey = `${binding.sessionId}::${binding.sshEnvironmentId}`;
+      const existing = bindingsBySessionEnv.get(scopeKey);
+      if (existing) {
+        for (const method of binding.allowedMethods) {
+          existing.allowedMethods.add(method);
+        }
+        continue;
+      }
+
+      bindingsBySessionEnv.set(scopeKey, {
+        sessionId: binding.sessionId,
+        sshEnvironmentId: binding.sshEnvironmentId,
+        allowedMethods: new Set(binding.allowedMethods),
+      });
+    }
+
+    let restoredRuntimeCount = 0;
+    for (const scope of bindingsBySessionEnv.values()) {
+      try {
+        await this.mappingService.updateCapabilityPropertiesFile(
+          scope.sessionId,
+          scope.sshEnvironmentId,
+          {
+            allowedMethods: Array.from(scope.allowedMethods),
+          },
+        );
+        restoredRuntimeCount += 1;
+      } catch (error) {
+        this.logger.warn(
+          `Failed to restore capability runtime file session=${scope.sessionId} env=${scope.sshEnvironmentId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
+    if (restoredRuntimeCount > 0) {
+      this.logger.log(`Restored capability runtime files for ${restoredRuntimeCount} session/env scope(s)`);
+    }
+  }
+
+  private bindToMemory(binding: StoredBinding): void {
+    this.bindingByExecutionId.set(binding.executionId, binding);
+    this.bindingByKeyHash.set(binding.keyHash, binding);
+    this.bindingByContextBindingKey.set(binding.contextBindingKey, binding);
+  }
+
+  private async persistBinding(binding: StoredBinding): Promise<void> {
+    const existingRecord =
+      (await this.bindingRepository.findOne({
+        where: {
+          sessionId: binding.sessionId,
+          sshEnvironmentId: binding.sshEnvironmentId,
+          contextPath: binding.contextPath,
+        },
+      })) ?? (await this.bindingRepository.findOne({ where: { executionId: binding.executionId } }));
+
+    const target = existingRecord ?? this.bindingRepository.create();
+    target.executionId = binding.executionId;
+    target.sessionId = binding.sessionId;
+    target.sshEnvironmentId = binding.sshEnvironmentId;
+    target.contextPath = binding.contextPath;
+    target.mappingId = binding.mappingId;
+    target.authKeyHash = binding.keyHash;
+    target.authKeyEncrypted = this.encryptionService.encrypt(binding.authKey);
+    target.allowedMethodsJson = JSON.stringify(binding.allowedMethods);
+    target.status = 'active';
+
+    await this.bindingRepository.save(target);
+  }
+
+  private hydrateFromRecord(record: SshCapabilityAuthBinding): StoredBinding | null {
+    try {
+      const authKey = this.encryptionService.decrypt(record.authKeyEncrypted);
+      const allowedMethods = this.parseAllowedMethods(record.allowedMethodsJson);
+
+      return {
+        executionId: record.executionId,
+        sessionId: record.sessionId,
+        sshEnvironmentId: record.sshEnvironmentId,
+        contextPath: record.contextPath,
+        mappingId: record.mappingId,
+        allowedMethods,
+        authKey,
+        keyHash: record.authKeyHash,
+        contextBindingKey: this.computeContextBindingKey(record.sessionId, record.sshEnvironmentId, record.contextPath),
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Skipped invalid persisted capability binding executionId=${record.executionId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private parseAllowedMethods(payload: string): string[] {
+    try {
+      const parsed = JSON.parse(payload);
+      if (!Array.isArray(parsed)) {
+        return [...this.defaultAllowedMethods];
+      }
+      return parsed.filter((method): method is string => typeof method === 'string' && method.length > 0);
+    } catch {
+      return [...this.defaultAllowedMethods];
+    }
   }
 
   private computeContextBindingKey(sessionId: string, sshEnvironmentId: string, contextPath: string): string {

@@ -1,28 +1,34 @@
 import {
+  type ConnectedObjectHeartbeatPayload,
+  type ConnectedObjectToolRegisterPayload,
+  type ConnectedObjectToolResultPayload,
+  type ConnectedObjectToolUnregisterPayload,
+  type ConnectedObjectUnregisterPayload,
+  type ConnectedObjectUpsertPayload,
   type AckPayload,
   createEmbedEnvelope,
+  type ConnectedObjectBoundPayload,
+  type ConnectedObjectStatusChangedPayload,
+  type ConnectedObjectToolCallPayload,
   type EmbedEnvelope,
   type EmbedInitPayload,
   type ErrorPayload,
   isEmbedEnvelope,
   type MessageEventPayload,
-  type RegisterToolPayload,
   type SendMessagePayload,
   type SessionBoundPayload,
-  type SetReadonlyPayload,
-  type ToolCallPayload,
-  type ToolResultPayload,
-  type UnregisterToolPayload,
 } from './protocol'
 
 interface FrameRouterHandlers {
-  onInit: (payload: EmbedInitPayload) => Promise<void> | void
-  onUpsertSession: () => Promise<SessionBoundPayload>
+  onInit: (payload?: EmbedInitPayload) => Promise<void> | void
+  onBindSession: () => Promise<SessionBoundPayload>
   onSendMessage: (payload: SendMessagePayload) => Promise<void>
-  onRegisterTool: (payload: RegisterToolPayload) => Promise<void>
-  onUnregisterTool: (payload: UnregisterToolPayload) => Promise<void>
-  onToolResult: (payload: ToolResultPayload) => Promise<void>
-  onSetReadonly: (payload: SetReadonlyPayload) => Promise<void>
+  onConnectedObjectUpsert: (payload: ConnectedObjectUpsertPayload) => Promise<ConnectedObjectBoundPayload>
+  onConnectedObjectHeartbeat: (payload: ConnectedObjectHeartbeatPayload) => Promise<ConnectedObjectStatusChangedPayload | void>
+  onConnectedObjectUnregister: (payload: ConnectedObjectUnregisterPayload) => Promise<void>
+  onConnectedObjectToolRegister: (payload: ConnectedObjectToolRegisterPayload) => Promise<void>
+  onConnectedObjectToolUnregister: (payload: ConnectedObjectToolUnregisterPayload) => Promise<void>
+  onConnectedObjectToolResult: (payload: ConnectedObjectToolResultPayload) => Promise<void>
   onDestroy?: () => Promise<void> | void
 }
 
@@ -50,7 +56,11 @@ export class FrameMessageRouter {
     }
 
     window.addEventListener('message', this.handleMessage)
-    this.postToHost(createEmbedEnvelope('HIGO_EMBED_READY', { frameVersion: '1.0' }))
+    this.emitReady()
+  }
+
+  emitReady(): void {
+    this.postToHost(createEmbedEnvelope('HIGO_READY', { frameVersion: '2.0' }))
   }
 
   dispose(): void {
@@ -74,8 +84,16 @@ export class FrameMessageRouter {
     this.postToHost(createEmbedEnvelope('HIGO_MESSAGE_EVENT', payload))
   }
 
-  emitToolCall(payload: ToolCallPayload): void {
-    this.postToHost(createEmbedEnvelope('HIGO_TOOL_CALL', payload))
+  emitConnectedObjectBound(payload: ConnectedObjectBoundPayload): void {
+    this.postToHost(createEmbedEnvelope('HIGO_CONNECTED_OBJECT_BOUND', payload))
+  }
+
+  emitConnectedObjectStatusChanged(payload: ConnectedObjectStatusChangedPayload): void {
+    this.postToHost(createEmbedEnvelope('HIGO_CONNECTED_OBJECT_STATUS_CHANGED', payload))
+  }
+
+  emitToolCall(payload: ConnectedObjectToolCallPayload): void {
+    this.postToHost(createEmbedEnvelope('HIGO_CONNECTED_OBJECT_TOOL_CALL', payload))
   }
 
   emitError(code: string, message: string, detail?: unknown, requestId?: string): void {
@@ -92,7 +110,7 @@ export class FrameMessageRouter {
       return
     }
 
-    if (!this.allowedParentOrigins.has(event.origin)) {
+    if (!this.allowedParentOrigins.has('*') && !this.allowedParentOrigins.has(event.origin)) {
       return
     }
 
@@ -114,23 +132,19 @@ export class FrameMessageRouter {
     switch (msg.type) {
       case 'HIGO_EMBED_INIT': {
         const payload = msg.payload as EmbedInitPayload | undefined
-        if (!payload || !payload.session?.externalSessionKey || !payload.session?.embedSource) {
-          this.sendAck(false, msg.requestId, 'invalid init payload')
-          return
-        }
         await this.handlers.onInit(payload)
         this.sendAck(true, msg.requestId)
         return
       }
-      case 'HIGO_SESSION_UPSERT': {
-        const session = await this.handlers.onUpsertSession()
+      case 'HIGO_BIND_SESSION': {
+        const session = await this.handlers.onBindSession()
         this.emitSessionBound(session)
         this.sendAck(true, msg.requestId)
         return
       }
       case 'HIGO_SEND_MESSAGE': {
         const payload = msg.payload as SendMessagePayload | undefined
-        if (!payload?.sessionId || !payload.text) {
+        if (!payload?.text) {
           this.sendAck(false, msg.requestId, 'invalid send message payload')
           return
         }
@@ -138,43 +152,67 @@ export class FrameMessageRouter {
         this.sendAck(true, msg.requestId)
         return
       }
-      case 'HIGO_REGISTER_TOOL': {
-        const payload = msg.payload as RegisterToolPayload | undefined
-        if (!payload?.sessionId || !payload.tool?.name) {
-          this.sendAck(false, msg.requestId, 'invalid register tool payload')
+      case 'HIGO_CONNECTED_OBJECT_UPSERT': {
+        const payload = msg.payload as ConnectedObjectUpsertPayload | undefined
+        if (!payload?.objectType || !payload.objectIdempotencyKey) {
+          this.sendAck(false, msg.requestId, 'invalid connected object upsert payload')
           return
         }
-        await this.handlers.onRegisterTool(payload)
+        const bound = await this.handlers.onConnectedObjectUpsert(payload)
+        this.emitConnectedObjectBound(bound)
         this.sendAck(true, msg.requestId)
         return
       }
-      case 'HIGO_UNREGISTER_TOOL': {
-        const payload = msg.payload as UnregisterToolPayload | undefined
-        if (!payload?.sessionId || !payload.toolName) {
-          this.sendAck(false, msg.requestId, 'invalid unregister tool payload')
+      case 'HIGO_CONNECTED_OBJECT_HEARTBEAT': {
+        const payload = msg.payload as ConnectedObjectHeartbeatPayload | undefined
+        if (!payload?.objectRef?.objectType || !payload.objectRef.objectIdempotencyKey) {
+          this.sendAck(false, msg.requestId, 'invalid connected object heartbeat payload')
           return
         }
-        await this.handlers.onUnregisterTool(payload)
+        const status = await this.handlers.onConnectedObjectHeartbeat(payload)
+        if (status) {
+          this.emitConnectedObjectStatusChanged(status)
+        }
         this.sendAck(true, msg.requestId)
         return
       }
-      case 'HIGO_SET_READONLY': {
-        const payload = msg.payload as SetReadonlyPayload | undefined
-        if (!payload?.sessionId || typeof payload.readonly !== 'boolean') {
-          this.sendAck(false, msg.requestId, 'invalid readonly payload')
+      case 'HIGO_CONNECTED_OBJECT_UNREGISTER': {
+        const payload = msg.payload as ConnectedObjectUnregisterPayload | undefined
+        if (!payload?.objectRef?.objectType || !payload.objectRef.objectIdempotencyKey) {
+          this.sendAck(false, msg.requestId, 'invalid connected object unregister payload')
           return
         }
-        await this.handlers.onSetReadonly(payload)
+        await this.handlers.onConnectedObjectUnregister(payload)
         this.sendAck(true, msg.requestId)
         return
       }
-      case 'HIGO_TOOL_RESULT': {
-        const payload = msg.payload as ToolResultPayload | undefined
-        if (!payload?.sessionId || !payload.callId || typeof payload.ok !== 'boolean') {
-          this.sendAck(false, msg.requestId, 'invalid tool result payload')
+      case 'HIGO_CONNECTED_OBJECT_TOOL_REGISTER': {
+        const payload = msg.payload as ConnectedObjectToolRegisterPayload | undefined
+        if (!payload?.objectRef?.objectType || !payload.objectRef.objectIdempotencyKey || !payload.tool?.name) {
+          this.sendAck(false, msg.requestId, 'invalid connected object tool register payload')
           return
         }
-        await this.handlers.onToolResult(payload)
+        await this.handlers.onConnectedObjectToolRegister(payload)
+        this.sendAck(true, msg.requestId)
+        return
+      }
+      case 'HIGO_CONNECTED_OBJECT_TOOL_UNREGISTER': {
+        const payload = msg.payload as ConnectedObjectToolUnregisterPayload | undefined
+        if (!payload?.objectRef?.objectType || !payload.objectRef.objectIdempotencyKey || !payload.toolName) {
+          this.sendAck(false, msg.requestId, 'invalid connected object tool unregister payload')
+          return
+        }
+        await this.handlers.onConnectedObjectToolUnregister(payload)
+        this.sendAck(true, msg.requestId)
+        return
+      }
+      case 'HIGO_CONNECTED_OBJECT_TOOL_RESULT': {
+        const payload = msg.payload as ConnectedObjectToolResultPayload | undefined
+        if (!payload?.objectRef?.objectType || !payload.objectRef.objectIdempotencyKey || !payload.callId || typeof payload.ok !== 'boolean') {
+          this.sendAck(false, msg.requestId, 'invalid connected object tool result payload')
+          return
+        }
+        await this.handlers.onConnectedObjectToolResult(payload)
         this.sendAck(true, msg.requestId)
         return
       }

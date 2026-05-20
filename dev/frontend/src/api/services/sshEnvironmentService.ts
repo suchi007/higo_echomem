@@ -78,12 +78,6 @@ export async function restartSSHEnvironment(id: string): Promise<RestartResponse
   return post<RestartResponse>(`/ssh-environments/${id}/restart`, {})
 }
 
-export interface DisconnectResponse {
-  id: string
-  status: string
-  message: string
-}
-
 function isSSHUploadResponse(value: unknown): value is SSHUploadResponse {
   if (!value || typeof value !== 'object') {
     return false
@@ -98,12 +92,6 @@ function isSSHUploadResponse(value: unknown): value is SSHUploadResponse {
   )
 }
 
-/**
- * 断开 SSH 环境连接
- */
-export async function disconnectSSHEnvironment(id: string): Promise<DisconnectResponse> {
-  return post<DisconnectResponse>(`/ssh-environments/${id}/disconnect`, {})
-}
 
 /**
  * 获取 SSH 环境访问映射列表

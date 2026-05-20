@@ -2,6 +2,7 @@ import { ToolDefinition, ToolExecutor, ToolContext, ToolExecutorResult, ToolView
 import { SshConnectionPoolService } from '../../../ssh/services/ssh-connection-pool.service';
 import { SSHConnection } from '../../../ssh/services/ssh-connection';
 import { SshCapabilityExecutionAuthService } from '../../../ssh/services/ssh-capability-execution-auth.service';
+import { SshCapabilityMappingService } from '../../../ssh/services/ssh-capability-mapping.service';
 
 /**
  * SSH执行参数接口
@@ -57,7 +58,7 @@ export const sshExecuteDefinition: ToolDefinition = {
   type: 'function',
   function: {
     name: 'ssh_execute',
-    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）。可通过 HIGO_CAP_HELP_URL（/v1/capabilities/help）查询平台能力（model.call 文本生成，支持 async 异步提交与 model.call.await 等待/轮询、focus.update 焦点更新、sub_agent.launch 子代理调用、sub_agent.await 结果等待、sub_agent.query 内容查询）的列表、调用方式和样例。',
+    description: '在当前SSH环境中执行命令。如果设置了工作目录，命令会在该目录下执行。支持设置超时时间（默认300秒）。支持交互式命令（如node交互式脚本等）。执行时会注入 HIGO_CAP_AUTH_KEY 和 HIGO_CAP_PROPERTIES_FILE；远端脚本可从 capabilities.properties 中读取 base_url、help_url、timeout_ms、allowed_methods 等能力配置，并结合 auth key 调用平台能力。',
     parameters: {
       type: 'object',
       properties: {
@@ -107,6 +108,7 @@ export const sshExecuteDefinition: ToolDefinition = {
 // 模块级连接池服务引用（由index.ts初始化时注入）
 let connectionPoolRef: SshConnectionPoolService | null = null;
 let capabilityExecutionAuthRef: SshCapabilityExecutionAuthService | null = null;
+let capabilityMappingRef: SshCapabilityMappingService | null = null;
 
 /**
  * 设置连接池服务引用
@@ -117,6 +119,10 @@ export function setSshConnectionPool(pool: SshConnectionPoolService): void {
 
 export function setSshCapabilityExecutionAuthService(service: SshCapabilityExecutionAuthService | null): void {
   capabilityExecutionAuthRef = service;
+}
+
+export function setSshCapabilityMappingService(service: SshCapabilityMappingService | null): void {
+  capabilityMappingRef = service;
 }
 
 function shellQuote(value: string): string {
@@ -297,12 +303,20 @@ export const sshExecuteExecutor: ToolExecutor = (
             contextPath: context.contextPath,
             userId,
           });
+          if (capabilityMappingRef) {
+            await capabilityMappingRef.updateCapabilityPropertiesFile(
+              context.sessionId,
+              envId,
+              {
+                timeoutMs: effectiveTimeout * 1000,
+                allowedMethods: capabilityContext.allowedMethods,
+              },
+              userId,
+            );
+          }
           commandToRun = `${buildEnvPrefix({
-            HIGO_CAP_BASE_URL: capabilityContext.baseUrl,
             HIGO_CAP_AUTH_KEY: capabilityContext.authKey,
-            HIGO_CAP_HELP_URL: capabilityContext.helpUrl,
-            HIGO_CAP_TIMEOUT_MS: String(effectiveTimeout * 1000),
-            HIGO_CAP_ALLOWED_METHODS: capabilityContext.allowedMethods.join(','),
+            HIGO_CAP_PROPERTIES_FILE: capabilityMappingRef?.getCapabilityPropertiesFileEnvPath() || '~/.higo/sys/capabilities.properties',
           })}${commandToRun}`;
         } catch {
           // capability 注入失败时不阻断 ssh_execute 主路径
@@ -326,6 +340,7 @@ export const sshExecuteExecutor: ToolExecutor = (
 
       // 等待命令执行完成
       const result = await interactiveSession.waitForCompletion();
+      await connectionPoolRef.touchEnvironmentActivity(envId);
 
       const duration = Date.now() - startTime;
       const success = result.code === 0;

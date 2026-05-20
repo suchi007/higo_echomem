@@ -118,22 +118,6 @@ export class SshEnvironmentController {
     return this.sshEnvService.connect(user.id, id);
   }
 
-  @Post(':id/disconnect')
-  @ApiOperation({ summary: '断开SSH环境连接' })
-  @ApiParam({ name: 'id', description: 'SSH环境ID' })
-  @ApiResponse({
-    status: 200,
-    description: '成功断开SSH连接',
-  })
-  @ApiResponse({ status: 404, description: 'SSH环境不存在' })
-  @ApiResponse({ status: 409, description: '连接不存在或已断开' })
-  async disconnect(
-    @CurrentUser() user: User,
-    @Param('id') id: string,
-  ): Promise<{ id: string; status: string; message: string }> {
-    return this.sshEnvService.disconnect(user.id, id);
-  }
-
   @Get(':id/health')
   @ApiOperation({ summary: '检查SSH环境健康状态' })
   @ApiParam({ name: 'id', description: 'SSH环境ID' })
@@ -156,11 +140,11 @@ export class SshEnvironmentController {
   }
 
   @Post(':id/restart')
-  @ApiOperation({ summary: '强制重启SSH环境' })
+  @ApiOperation({ summary: '强制重连SSH通道' })
   @ApiParam({ name: 'id', description: 'SSH环境ID' })
   @ApiResponse({
     status: 200,
-    description: '成功重启SSH环境',
+    description: '成功触发SSH通道强制重连',
   })
   @ApiResponse({ status: 404, description: 'SSH环境不存在' })
   async restart(

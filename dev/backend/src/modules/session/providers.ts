@@ -19,7 +19,6 @@ import {
 } from './application/turn';
 import {
   ToolContextStoreService,
-  EmbeddedSessionToolExecutorService,
   EmbeddedToolInvocationHubService,
   ToolExecutionCoordinatorService,
   ToolExecutionRuntimeService,
@@ -70,7 +69,6 @@ export const toolRuntimeProviders = [
   ToolResultSettlementService,
   ToolMessageAssemblerService,
   ToolContextStoreService,
-  EmbeddedSessionToolExecutorService,
   EmbeddedToolInvocationHubService,
   ToolStatusEmitterService,
   ToolExecutionCoordinatorService,

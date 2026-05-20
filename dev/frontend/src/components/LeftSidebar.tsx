@@ -12,7 +12,6 @@ import {
   Divider,
   IconButton,
   Badge,
-  Chip,
   Tooltip,
   keyframes,
   CircularProgress,
@@ -41,6 +40,7 @@ interface LeftSidebarProps {
   open: boolean
   activeTab: FeatureTab | 'session'
   activeSessionId?: string
+  showGlobalMenu?: boolean
   onTabChange: (tab: FeatureTab) => void
   onSessionClick?: (sessionId?: string) => void
   onNewSession?: (session: Session) => void
@@ -52,6 +52,7 @@ function LeftSidebarComponent({
   open,
   activeTab,
   activeSessionId,
+  showGlobalMenu = true,
   onTabChange,
   onSessionClick,
   onNewSession,
@@ -362,49 +363,53 @@ function LeftSidebarComponent({
         </Button>
       </Box>
 
-      <List sx={{ px: 1 }}>
-        {menuItems.map((item) => (
-          <ListItem key={item.id} disablePadding sx={{ mb: 0.5 }}>
-            <ListItemButton
-              selected={activeTab === item.id}
-              onClick={() => {
-                onTabChange(item.id)
-                if (variant === 'temporary') onClose?.()
-              }}
-              sx={{
-                borderRadius: 2,
-                '&.Mui-selected': {
-                  backgroundColor: '#EADDFF',
-                  '&:hover': {
-                    backgroundColor: '#D0BCFF',
-                  },
-                },
-                '&:hover': {
-                  backgroundColor: 'rgba(103, 80, 164, 0.08)',
-                },
-              }}
-            >
-              <ListItemIcon
-                sx={{
-                  color: activeTab === item.id ? '#6750A4' : 'text.secondary',
-                  minWidth: 40,
-                }}
-              >
-                {item.icon}
-              </ListItemIcon>
-              <ListItemText
-                primary={item.label}
-                primaryTypographyProps={{
-                  fontWeight: activeTab === item.id ? 500 : 400,
-                  color: activeTab === item.id ? '#21005D' : 'text.primary',
-                }}
-              />
-            </ListItemButton>
-          </ListItem>
-        ))}
-      </List>
+      {showGlobalMenu && (
+        <>
+          <List sx={{ px: 1 }}>
+            {menuItems.map((item) => (
+              <ListItem key={item.id} disablePadding sx={{ mb: 0.5 }}>
+                <ListItemButton
+                  selected={activeTab === item.id}
+                  onClick={() => {
+                    onTabChange(item.id)
+                    if (variant === 'temporary') onClose?.()
+                  }}
+                  sx={{
+                    borderRadius: 2,
+                    '&.Mui-selected': {
+                      backgroundColor: '#EADDFF',
+                      '&:hover': {
+                        backgroundColor: '#D0BCFF',
+                      },
+                    },
+                    '&:hover': {
+                      backgroundColor: 'rgba(103, 80, 164, 0.08)',
+                    },
+                  }}
+                >
+                  <ListItemIcon
+                    sx={{
+                      color: activeTab === item.id ? '#6750A4' : 'text.secondary',
+                      minWidth: 40,
+                    }}
+                  >
+                    {item.icon}
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={item.label}
+                    primaryTypographyProps={{
+                      fontWeight: activeTab === item.id ? 500 : 400,
+                      color: activeTab === item.id ? '#21005D' : 'text.primary',
+                    }}
+                  />
+                </ListItemButton>
+              </ListItem>
+            ))}
+          </List>
 
-      <Divider sx={{ my: 1, mx: 2 }} />
+          <Divider sx={{ my: 1, mx: 2 }} />
+        </>
+      )}
 
       <Box sx={{ pl: 3, pr: 4, py: 1, display: 'flex', alignItems: 'center' }}>
         <Box sx={{ flex: 1 }}>
@@ -495,21 +500,6 @@ function LeftSidebarComponent({
                       >
                         {session.title}
                       </Box>
-                      {session.sessionType === 'embedded' ? (
-                        <Chip
-                          label="嵌入式"
-                          size="small"
-                          sx={{
-                            height: 20,
-                            borderRadius: 1,
-                            fontSize: '0.68rem',
-                            fontWeight: 600,
-                            color: '#4D2F7A',
-                            backgroundColor: 'rgba(103, 80, 164, 0.14)',
-                            flexShrink: 0,
-                          }}
-                        />
-                      ) : null}
                     </Box>
                   }
                   secondary={formatTime(session.updatedAt)}

@@ -11,7 +11,7 @@ export default defineConfig({
       entry: path.resolve(__dirname, 'src/features/embed-sdk/index.ts'),
       name: 'HigoEmbed',
       formats: ['iife'],
-      fileName: () => 'higo-embed.v1.0.0.min.js',
+      fileName: () => 'higo-embed.v2.min.js',
     },
     rollupOptions: {
       output: {

@@ -25,6 +25,10 @@ interface UseSessionSendMessageParams {
   loadHistory: () => Promise<void>
 }
 
+interface SendMessageOptions {
+  currentConnectedObjectId?: string
+}
+
 export function useSessionSendMessage({
   currentSessionId,
   activeContextPath,
@@ -62,7 +66,7 @@ export function useSessionSendMessage({
   }, [currentSessionId, activeContextPath, loading, isStopping, latestSeq])
 
   const sendMessage = useCallback(
-    async (content: string): Promise<boolean> => {
+    async (content: string, options?: SendMessageOptions): Promise<boolean> => {
       const {
         currentSessionId: activeSessionId,
         activeContextPath: activeContextPathInView,
@@ -116,6 +120,9 @@ export function useSessionSendMessage({
               content,
               afterSeq: effectiveAfterSeq,
               clientContext,
+              ...(options?.currentConnectedObjectId
+                ? { currentConnectedObjectId: options.currentConnectedObjectId }
+                : {}),
             })
             break
           } catch (err) {

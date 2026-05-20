@@ -15,6 +15,7 @@ import { UserSshProvisioningService } from './services/user-ssh-provisioning.ser
 import { EncryptionService } from '../../common/services/encryption.service';
 import { SshCapabilityMappingService } from './services/ssh-capability-mapping.service';
 import { SshCapabilityExecutionAuthService } from './services/ssh-capability-execution-auth.service';
+import { SshCapabilityAuthBinding } from './entities/ssh-capability-auth-binding.entity';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { SshCapabilityExecutionAuthService } from './services/ssh-capability-exe
       SshEnvironment,
       AccessMapping,
       NetworkEnvironment,
+      SshCapabilityAuthBinding,
     ]),
   ],
   controllers: [SshEnvironmentController, AccessMappingController],

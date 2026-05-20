@@ -1,4 +1,10 @@
 import {
+  type ConnectedObjectHeartbeatPayload,
+  type ConnectedObjectToolRegisterPayload,
+  type ConnectedObjectToolResultPayload,
+  type ConnectedObjectToolUnregisterPayload,
+  type ConnectedObjectUnregisterPayload,
+  type ConnectedObjectUpsertPayload,
   createEmbedEnvelope,
   type EmbedEnvelope,
   type EmbedEventType,
@@ -6,11 +12,7 @@ import {
   EMBED_CHANNEL,
   EMBED_VERSION,
   isEmbedEnvelope,
-  type RegisterToolPayload,
   type SendMessagePayload,
-  type SetReadonlyPayload,
-  type ToolResultPayload,
-  type UnregisterToolPayload,
 } from './protocol'
 
 type EventHandler = (payload: unknown) => void
@@ -68,28 +70,36 @@ export class HostSdkClient {
     await this.sendCommand('HIGO_EMBED_INIT', this.options.initPayload)
   }
 
-  async upsertSession(): Promise<void> {
-    await this.sendCommand('HIGO_SESSION_UPSERT')
+  async bindSession(): Promise<void> {
+    await this.sendCommand('HIGO_BIND_SESSION')
   }
 
   async sendMessage(payload: SendMessagePayload): Promise<void> {
     await this.sendCommand('HIGO_SEND_MESSAGE', payload, { retryable: false })
   }
 
-  async registerTool(payload: RegisterToolPayload): Promise<void> {
-    await this.sendCommand('HIGO_REGISTER_TOOL', payload)
+  async upsertConnectedObject(payload: ConnectedObjectUpsertPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_UPSERT', payload)
   }
 
-  async unregisterTool(payload: UnregisterToolPayload): Promise<void> {
-    await this.sendCommand('HIGO_UNREGISTER_TOOL', payload)
+  async heartbeatConnectedObject(payload: ConnectedObjectHeartbeatPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_HEARTBEAT', payload)
   }
 
-  async setReadonly(payload: SetReadonlyPayload): Promise<void> {
-    await this.sendCommand('HIGO_SET_READONLY', payload)
+  async unregisterConnectedObject(payload: ConnectedObjectUnregisterPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_UNREGISTER', payload)
   }
 
-  async sendToolResult(payload: ToolResultPayload): Promise<void> {
-    await this.sendCommand('HIGO_TOOL_RESULT', payload, { retryable: false })
+  async registerConnectedObjectTool(payload: ConnectedObjectToolRegisterPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_TOOL_REGISTER', payload)
+  }
+
+  async unregisterConnectedObjectTool(payload: ConnectedObjectToolUnregisterPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_TOOL_UNREGISTER', payload)
+  }
+
+  async sendConnectedObjectToolResult(payload: ConnectedObjectToolResultPayload): Promise<void> {
+    await this.sendCommand('HIGO_CONNECTED_OBJECT_TOOL_RESULT', payload, { retryable: false })
   }
 
   on(event: EmbedEventType, handler: EventHandler): () => void {
@@ -144,6 +154,18 @@ export class HostSdkClient {
 
     const msg = event.data
     if (msg.channel !== EMBED_CHANNEL || msg.version !== EMBED_VERSION) {
+      return
+    }
+
+    if (msg.type === 'HIGO_FRAME_EMBED_PROBE') {
+      if (event.source === this.iframe?.contentWindow) {
+        this.iframe?.contentWindow?.postMessage(
+          createEmbedEnvelope('HIGO_PARENT_EMBED_ACK', {
+            parentOrigin: window.location.origin,
+          }),
+          this.options.targetOrigin,
+        )
+      }
       return
     }
 

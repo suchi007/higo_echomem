@@ -15,6 +15,7 @@ export interface ToolExecutionRuntimeInput {
   seq: number;
   toolSubSeq: number;
   toolCallId: string;
+  currentConnectedObjectId?: string;
   toolCall: {
     function: {
       name: string;
@@ -41,7 +42,7 @@ export class ToolExecutionRuntimeService {
     input: ToolExecutionRuntimeInput,
     sendUpdate: (subSeq: number, data: Record<string, any>) => void,
   ): Promise<{ result: Promise<ToolResult>; controller?: ToolExecutionController }> {
-    const { sessionId, contextPath, seq, toolSubSeq, toolCallId, toolCall, abortSignal } = input;
+    const { sessionId, contextPath, seq, toolSubSeq, toolCallId, toolCall, currentConnectedObjectId, abortSignal } = input;
 
     const toolDef = this.toolRegistry.getDefinition(toolCall.function.name, sessionId);
     if (!toolDef) {
@@ -102,6 +103,7 @@ export class ToolExecutionRuntimeService {
         seq,
         toolCallId,
         toolName: toolCall.function.name,
+        currentConnectedObjectId,
         data: toolContextData,
       },
       (status: ToolExecutionStatus, returnedGroupName: string, changedData) => {

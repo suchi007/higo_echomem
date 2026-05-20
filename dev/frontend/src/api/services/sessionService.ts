@@ -9,10 +9,6 @@ import type {
   Session,
   SessionsResponse,
   CreateSessionRequest,
-  RegisterEmbeddedSessionToolRequest,
-  ReportEmbeddedToolResultRequest,
-  UpsertEmbeddedSessionRequest,
-  UpsertEmbeddedSessionResponse,
   UpdateSessionRequest,
   SessionContextPathsResponse,
   SessionContextPathItem,
@@ -41,45 +37,6 @@ export function createSession(data: CreateSessionRequest): Promise<Session> {
  */
 export function getSession(sessionId: string): Promise<Session> {
   return get<Session>(`/sessions/${sessionId}`)
-}
-
-/**
- * 按外部业务键 upsert 嵌入式会话
- */
-export function upsertEmbeddedSession(
-  data: UpsertEmbeddedSessionRequest,
-): Promise<UpsertEmbeddedSessionResponse> {
-  return post<UpsertEmbeddedSessionResponse>('/sessions/embed/upsert', data)
-}
-
-/**
- * 注册嵌入式会话工具
- */
-export function registerEmbeddedSessionTool(
-  sessionId: string,
-  data: RegisterEmbeddedSessionToolRequest,
-): Promise<void> {
-  return post<void>(`/sessions/${sessionId}/embed-tools`, data)
-}
-
-/**
- * 移除嵌入式会话工具
- */
-export function unregisterEmbeddedSessionTool(
-  sessionId: string,
-  toolName: string,
-): Promise<void> {
-  return del(`/sessions/${sessionId}/embed-tools/${encodeURIComponent(toolName)}`)
-}
-
-/**
- * 回传嵌入式会话工具调用结果
- */
-export function reportEmbeddedToolResult(
-  sessionId: string,
-  data: ReportEmbeddedToolResultRequest,
-): Promise<void> {
-  return post<void>(`/sessions/${sessionId}/embed-tools/call-result`, data)
 }
 
 /**
@@ -140,6 +97,11 @@ interface SessionContextHeartbeatEvent {
   ts: number
 }
 
+interface SessionTitleUpdatedEvent {
+  event_index: number
+  title: string
+}
+
 export interface EmbeddedToolInvocationEvent {
   event_index: number
   session_id: string
@@ -171,6 +133,7 @@ export interface SessionEventsWatchOptions {
   onContextSnapshot?: (event: SessionContextSnapshotEvent) => void
   onContextUpsert?: (event: SessionContextUpsertEvent) => void
   onContextRemove?: (event: SessionContextRemoveEvent) => void
+  onSessionTitleUpdated?: (event: SessionTitleUpdatedEvent) => void
   onInvoke?: (event: EmbeddedToolInvocationEvent) => void
   onHeartbeat?: (event: SessionContextHeartbeatEvent) => void
   onError?: (error: Error) => void
@@ -202,6 +165,9 @@ export function watchSessionEvents(
             break
           case 'context_remove':
             options.onContextRemove?.(raw as SessionContextRemoveEvent)
+            break
+          case 'session_title_updated':
+            options.onSessionTitleUpdated?.(raw as SessionTitleUpdatedEvent)
             break
           case 'invoke':
             options.onInvoke?.(raw as EmbeddedToolInvocationEvent)

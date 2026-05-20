@@ -7,6 +7,7 @@ import { SessionModule } from './modules/session/session.module';
 import { AiModule } from './modules/ai/ai.module';
 import { SshModule } from './modules/ssh/ssh.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { ConnectedObjectModule } from './modules/connected-object/connected-object.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { CsrfGuard } from './common/guards/csrf.guard';
 import databaseConfig from './config/database.config';
@@ -57,6 +58,7 @@ import { AccessMappingGatewayMiddleware } from './modules/ssh/middlewares/access
     AiModule,
     SshModule,
     SettingsModule,
+    ConnectedObjectModule,
   ],
   providers: [
     AccessMappingGatewayMiddleware,

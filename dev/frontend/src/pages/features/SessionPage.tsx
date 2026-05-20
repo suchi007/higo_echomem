@@ -9,7 +9,6 @@ import {
   CircularProgress,
   Button,
   Tooltip,
-  Chip,
 } from '@mui/material'
 import ArrowUpward from '@mui/icons-material/ArrowUpward'
 import AttachFile from '@mui/icons-material/AttachFile'
@@ -24,16 +23,9 @@ import Stop from '@mui/icons-material/Stop'
 import { TerminalInteractionPanel } from '../../components/common/TerminalInteractionPanel'
 import {
   getOrSendMessages,
-  getSession,
-  reportEmbeddedToolResult,
-  registerEmbeddedSessionTool,
   streamMessages,
-  unregisterEmbeddedSessionTool,
-  upsertEmbeddedSession,
   watchSessionEvents,
 } from '../../api'
-import { FrameMessageRouter } from '../../features/embed-sdk/frameMessageRouter'
-import type { EmbedInitPayload, SessionBoundPayload } from '../../features/embed-sdk/protocol'
 import { SessionMessageList } from '../../components/chat/SessionMessageList'
 import { useBeforeSessionSwitch } from '../../components/chat/hooks/useBeforeSessionSwitch'
 import { useInteractiveTerminalTool } from '../../components/chat/hooks/useInteractiveTerminalTool'
@@ -49,54 +41,8 @@ import { useInteractivePanelsRegistry } from '../../components/chat/hooks/useInt
 import { getInteractiveToolIconKey } from '../../components/chat/tooling/interactiveToolCatalog'
 import { SshUploadRequestPanels } from '../../components/chat/tooling/tools/SshUploadRequestPanels'
 import { useSshUploadRequestInteraction } from '../../components/chat/tooling/tools/useSshUploadRequestInteraction'
-import { useAuth } from '../../contexts/AuthContext'
-import type { DisplayMessage } from '../../types/message'
-import type { Session, SessionContextPathItem } from '../../api'
-
-function resolveEmbedParentOrigin(): string | null {
-  const parentOriginParam = new URLSearchParams(window.location.search).get('parentOrigin')
-  if (parentOriginParam) {
-    if (
-      parentOriginParam === 'null'
-      || parentOriginParam.startsWith('file:')
-      || parentOriginParam.startsWith('content:')
-    ) {
-      return 'null'
-    }
-
-    try {
-      const parsed = new URL(parentOriginParam)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return 'null'
-      }
-
-      const normalized = parsed.origin
-      return normalized === 'null' ? 'null' : normalized
-    } catch {
-      return 'null'
-    }
-  }
-
-  if (document.referrer) {
-    if (document.referrer.startsWith('file:') || document.referrer.startsWith('content:')) {
-      return 'null'
-    }
-
-    try {
-      const parsed = new URL(document.referrer)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return 'null'
-      }
-
-      const normalized = parsed.origin
-      return normalized === 'null' ? 'null' : normalized
-    } catch {
-      return 'null'
-    }
-  }
-
-  return null
-}
+import { apiMessageToDisplay, type DisplayMessage } from '../../types/message'
+import type { SessionContextPathItem } from '../../api'
 
 function parseJsonSafe(raw: string | undefined): unknown {
   if (!raw) {
@@ -134,6 +80,15 @@ function hasActiveToolExecutions(messages: DisplayMessage[]): boolean {
   }))
 }
 
+function parseSeqFromMessageId(messageId: string): number | null {
+  const match = messageId.match(/^(?:assistant|user)-(\d+)$/)
+  if (!match) {
+    return null
+  }
+  const seq = Number(match[1])
+  return Number.isFinite(seq) ? seq : null
+}
+
 const INTERACTIVE_ICON_COMPONENTS = {
   terminal: Terminal,
   upload: FileUpload,
@@ -141,10 +96,9 @@ const INTERACTIVE_ICON_COMPONENTS = {
 } as const
 
 function SessionPage() {
-  const { user } = useAuth()
   const navigate = useNavigate()
   const { sessionId } = useParams<{ sessionId?: string }>()
-  const [renderMarkdown, setRenderMarkdown] = useState(true)
+  const renderMarkdown = true
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const messagesRef = useRef<DisplayMessage[]>([])
   const [loading, setLoading] = useState(false)
@@ -156,9 +110,8 @@ function SessionPage() {
   const [activeContextPath, setActiveContextPath] = useState('/')
   const [defaultContextPath, setDefaultContextPath] = useState('/')
   const [contextPathItems, setContextPathItems] = useState<SessionContextPathItem[]>([])
-  const [sessionMeta, setSessionMeta] = useState<Session | null>(null)
-  const [embedReadonlyOverride, setEmbedReadonlyOverride] = useState<boolean | null>(null)
   const [contextPathLoading, setContextPathLoading] = useState(false)
+  const [contextSyncNonce, setContextSyncNonce] = useState(0)
   const [canScrollInteractiveLeft, setCanScrollInteractiveLeft] = useState(false)
   const [canScrollInteractiveRight, setCanScrollInteractiveRight] = useState(false)
   const [rpcUploadToolCalls, setRpcUploadToolCalls] = useState<Array<{
@@ -217,94 +170,43 @@ function SessionPage() {
 
   const abortControllerRef = useRef<(() => void) | null>(null)
   const currentSessionIdRef = useRef<string | undefined>(sessionId)
-  const embedInitRef = useRef<EmbedInitPayload | null>(null)
-  const embedRouterRef = useRef<FrameMessageRouter | null>(null)
-  const embedSendMessageRef = useRef<(content: string) => Promise<boolean>>(async () => false)
-  const pendingEmbedMessagesRef = useRef<Array<{ sessionId: string; text: string }>>([])
-  const flushingEmbedMessagesRef = useRef(false)
   const embedToolArgsBySubSeqRef = useRef(new Map<number, string>())
   const embedToolCallIdBySubSeqRef = useRef(new Map<number, string>())
   const embedToolCallResolveInFlightRef = useRef(new Set<number>())
-  const emittedEmbedToolCallIdsRef = useRef(new Set<string>())
-  const registeredEmbedToolNamesRef = useRef(new Set<string>())
-  const embedParentOrigin = useMemo(() => resolveEmbedParentOrigin(), [])
-  const embedTargetParentOrigin = useMemo(() => (embedParentOrigin === 'null' ? '*' : embedParentOrigin), [embedParentOrigin])
-  const embedExternalSessionKey = useMemo(
-    () => new URLSearchParams(window.location.search).get('externalSessionKey'),
-    [],
-  )
-  const isEmbedRuntime = useMemo(
-    () => !!embedExternalSessionKey || !!embedParentOrigin,
-    [embedExternalSessionKey, embedParentOrigin],
-  )
   const activeContextPathRef = useRef('/')
+  const renderedContextLatestSeqRef = useRef(0)
+  const contextPathItemsRef = useRef<SessionContextPathItem[]>([])
+  const sessionEventsLastSignalAtRef = useRef(Date.now())
+  const contextSyncPollInFlightRef = useRef(false)
+  const contextSyncTimerRef = useRef<number | null>(null)
+  const nextContextSyncAtRef = useRef(0)
   const previousActiveContextPathRef = useRef('/')
   const stoppedStreamingSeqRef = useRef<Set<number>>(new Set())
   const streamingMessageIdRef = useRef<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const emitEmbeddedToolCallIfNeeded = useCallback((payload: {
+  const emitSessionEmbedToolCall = useCallback((payload: {
     sessionId: string
     callId: string
     toolName: string
     args: unknown
   }) => {
-    if (!embedRouterRef.current) {
-      return
-    }
-
-    // Only forward calls for tools explicitly registered by embed host.
-    if (!registeredEmbedToolNamesRef.current.has(payload.toolName)) {
-      return
-    }
-
-    if (!payload.callId || emittedEmbedToolCallIdsRef.current.has(payload.callId)) {
-      return
-    }
-
-    embedRouterRef.current.emitToolCall({
-      sessionId: payload.sessionId,
-      callId: payload.callId,
-      toolName: payload.toolName,
-      args: (payload.args && typeof payload.args === 'object') ? payload.args : {},
-    })
-    emittedEmbedToolCallIdsRef.current.add(payload.callId)
+    window.dispatchEvent(new CustomEvent('embed:invokeToolCall', {
+      detail: payload,
+    }))
   }, [])
 
   useEffect(() => {
     activeContextPathRef.current = activeContextPath
   }, [activeContextPath])
 
+  useEffect(() => {
+    contextPathItemsRef.current = contextPathItems
+  }, [contextPathItems])
+
   // 从 URL 参数获取会话 ID
   const currentSessionId = sessionId
-  const readonlyInMain = sessionMeta?.sessionType === 'embedded' && sessionMeta?.readonlyInMain === true
-  const isEmbeddedReadonly =
-    (readonlyInMain && !isEmbedRuntime)
-    || embedReadonlyOverride === true
-
-  useEffect(() => {
-    if (!currentSessionId) {
-      setSessionMeta(null)
-      return
-    }
-
-    let active = true
-    void getSession(currentSessionId)
-      .then((session) => {
-        if (active) {
-          setSessionMeta(session)
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setSessionMeta(null)
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [currentSessionId])
+  const isEmbeddedReadonly = false
 
   useEffect(() => {
     messagesRef.current = messages
@@ -323,12 +225,12 @@ function SessionPage() {
     messagesRef,
     setMessages,
     onInvokeToolCall: ({ sessionId, callId, toolName, args }) => {
-      emitEmbeddedToolCallIfNeeded({ sessionId, callId, toolName, args })
+      emitSessionEmbedToolCall({ sessionId, callId, toolName, args })
     },
   })
 
   useEffect(() => {
-    if (!currentSessionId || !embedRouterRef.current) {
+    if (!currentSessionId) {
       return
     }
 
@@ -342,12 +244,16 @@ function SessionPage() {
           continue
         }
 
+        if (section.toolname === 'connected_object_tool_call') {
+          continue
+        }
+
         const state = section.toolExecutionState
         if (state === 'completed' || state === 'error' || section.toolrsp) {
           continue
         }
 
-        emitEmbeddedToolCallIfNeeded({
+        emitSessionEmbedToolCall({
           sessionId: currentSessionId,
           callId: section.toolCallId,
           toolName: section.toolname,
@@ -355,7 +261,7 @@ function SessionPage() {
         })
       }
     }
-  }, [currentSessionId, emitEmbeddedToolCallIfNeeded, messages])
+  }, [currentSessionId, emitSessionEmbedToolCall, messages])
 
   const startToolStreamingIfAllowed = useCallback(
     (targetSessionId: string, seq: number, subSeq: number, options?: { emitTerminalEvents?: boolean }) => {
@@ -537,10 +443,12 @@ function SessionPage() {
     const stopWatching = watchSessionEvents(currentSessionId, {
       includeSnapshot: true,
       onContextSnapshot: (event) => {
+        sessionEventsLastSignalAtRef.current = Date.now()
         applyContextSnapshot(event.items || [], event.defaultContextPath)
         setContextPathLoading(false)
       },
       onContextUpsert: (event) => {
+        sessionEventsLastSignalAtRef.current = Date.now()
         const item = event.item
         if (!item?.contextPath) {
           return
@@ -564,8 +472,17 @@ function SessionPage() {
         if (activeContextPathRef.current === defaultContextPath && item.contextPath === defaultContextPath) {
           setActiveContextPath(defaultContextPath)
         }
+
+        if (
+          item.contextPath === activeContextPathRef.current
+          && typeof item.latestSeq === 'number'
+          && item.latestSeq > renderedContextLatestSeqRef.current
+        ) {
+          setContextSyncNonce((prev) => prev + 1)
+        }
       },
       onContextRemove: (event) => {
+        sessionEventsLastSignalAtRef.current = Date.now()
         const removedPath = event.contextPath
         if (!removedPath) {
           return
@@ -583,16 +500,32 @@ function SessionPage() {
           return next
         })
       },
+      onSessionTitleUpdated: (event) => {
+        sessionEventsLastSignalAtRef.current = Date.now()
+        if (!event.title?.trim()) {
+          return
+        }
+
+        window.dispatchEvent(
+          new CustomEvent('session:titleUpdated', {
+            detail: { sessionId: currentSessionId, title: event.title },
+          }),
+        )
+      },
       onInvoke: (event) => {
-        emitEmbeddedToolCallIfNeeded({
+        emitSessionEmbedToolCall({
           sessionId: event.session_id,
           callId: event.call_id,
           toolName: event.tool_name,
           args: event.args,
         })
       },
+      onHeartbeat: () => {
+        sessionEventsLastSignalAtRef.current = Date.now()
+      },
       onError: (err) => {
         console.error('session-events SSE 订阅失败:', err)
+        sessionEventsLastSignalAtRef.current = 0
         setContextPathLoading(false)
       },
     })
@@ -600,7 +533,7 @@ function SessionPage() {
     return () => {
       stopWatching()
     }
-  }, [applyContextSnapshot, currentSessionId, defaultContextPath, emitEmbeddedToolCallIfNeeded])
+  }, [applyContextSnapshot, currentSessionId, defaultContextPath, emitSessionEmbedToolCall])
 
   useEffect(() => {
     const handleContextSelect = (event: Event) => {
@@ -673,13 +606,14 @@ function SessionPage() {
         return null
       }
 
-      const maybeEmitEmbeddedToolCall = async (subSeq: number): Promise<void> => {
-        if (!embedRouterRef.current) {
+      const maybeEmitSessionEmbedToolCall = async (subSeq: number): Promise<void> => {
+        const toolName = toolNameBySubSeqRef.current.get(subSeq)
+        if (!toolName) {
           return
         }
 
-        const toolName = toolNameBySubSeqRef.current.get(subSeq)
-        if (!toolName) {
+        // connected_object_tool_call must only be emitted from backend invoke events.
+        if (toolName === 'connected_object_tool_call') {
           return
         }
 
@@ -690,18 +624,17 @@ function SessionPage() {
         embedToolCallResolveInFlightRef.current.add(subSeq)
         try {
           const callId = await resolveEmbeddedToolCallId(subSeq)
-          if (!callId || emittedEmbedToolCallIdsRef.current.has(callId)) {
+          if (!callId) {
             return
           }
 
           const rawArgs = embedToolArgsBySubSeqRef.current.get(subSeq) ?? '{}'
-          embedRouterRef.current.emitToolCall({
+          emitSessionEmbedToolCall({
             sessionId: streamingSessionId,
             callId,
             toolName,
             args: parseJsonSafe(rawArgs),
           })
-          emittedEmbedToolCallIdsRef.current.add(callId)
         } finally {
           embedToolCallResolveInFlightRef.current.delete(subSeq)
         }
@@ -717,7 +650,7 @@ function SessionPage() {
               embedToolCallIdBySubSeqRef.current.set(event.subSeq, event.tool_call_id)
             }
             if (event.argsReady) {
-              void maybeEmitEmbeddedToolCall(event.subSeq)
+              void maybeEmitSessionEmbedToolCall(event.subSeq)
             }
           }
           handleCreateEvent(targetSeq, event)
@@ -740,18 +673,10 @@ function SessionPage() {
               embedToolCallIdBySubSeqRef.current.set(event.subSeq, event.tool_call_id)
             }
             if (event.argsReady) {
-              void maybeEmitEmbeddedToolCall(event.subSeq)
+              void maybeEmitSessionEmbedToolCall(event.subSeq)
             }
           }
           handleUpdateEvent(targetSeq, event)
-        },
-        onTitle: (title) => {
-          if (streamingSessionId !== currentSessionIdRef.current) return
-          window.dispatchEvent(
-            new CustomEvent('session:titleUpdated', {
-              detail: { sessionId: streamingSessionId, title },
-            }),
-          )
         },
         onDone: (stopReason) => {
           if (streamingSessionId !== currentSessionIdRef.current) return
@@ -823,6 +748,9 @@ function SessionPage() {
     [
       clearAllToolStreams,
       clearStreamSectionState,
+      closeToolStream,
+      emitSessionEmbedToolCall,
+      emitTerminalReset,
       handleAppendEvent,
       handleCreateEvent,
       handleUpdateEvent,
@@ -856,6 +784,191 @@ function SessionPage() {
     }
     return paginationState.latestSeq
   }, [activeContextPath, contextPathItems, paginationState.latestSeq])
+
+  useEffect(() => {
+    let maxSeq = 0
+    for (const msg of messages) {
+      const seq = parseSeqFromMessageId(msg.id)
+      if (seq != null && seq > maxSeq) {
+        maxSeq = seq
+      }
+    }
+    renderedContextLatestSeqRef.current = maxSeq
+  }, [messages, activeContextPath, currentSessionId])
+
+  const syncActiveContextIncremental = useCallback(async () => {
+    if (!currentSessionId || loading || isStopping || isSwitchingSession) {
+      return
+    }
+
+    if (contextSyncPollInFlightRef.current) {
+      return
+    }
+
+    contextSyncPollInFlightRef.current = true
+    try {
+      let rounds = 0
+      while (rounds < 5) {
+        rounds += 1
+
+        const localLatest = renderedContextLatestSeqRef.current
+        const activeItem = contextPathItemsRef.current.find((item) => item.contextPath === activeContextPathRef.current)
+        const remoteLatest =
+          typeof activeItem?.latestSeq === 'number'
+            ? activeItem.latestSeq
+            : localLatest
+
+        if (remoteLatest <= localLatest) {
+          break
+        }
+
+        const response = await getOrSendMessages(currentSessionId, activeContextPathRef.current, {
+          afterSeq: localLatest + 1,
+          limit: 20,
+        })
+
+        let newestIncomingSeq = localLatest
+        const incomingMessages: DisplayMessage[] = []
+        response.messages.forEach((msg) => {
+          newestIncomingSeq = Math.max(newestIncomingSeq, msg.seq)
+          const converted = apiMessageToDisplay(msg)
+          incomingMessages.push(...converted.messages)
+          converted.sectionsMap.forEach((value, key) => {
+            sectionsMapRef.current.set(key, value)
+          })
+        })
+
+        if (incomingMessages.length > 0) {
+          setMessages((prev) => {
+            const incomingById = new Map(incomingMessages.map((item) => [item.id, item]))
+            const reconciledPrev = prev.map((item) => incomingById.get(item.id) ?? item)
+            const existingIds = new Set(reconciledPrev.map((item) => item.id))
+            const appendOnly = incomingMessages.filter((item) => !existingIds.has(item.id))
+            if (appendOnly.length === 0) {
+              return reconciledPrev
+            }
+            return [...reconciledPrev, ...appendOnly]
+          })
+        }
+
+        const generatingMessage = [...response.messages]
+          .reverse()
+          .find((msg) => msg.status === 'generating' && msg.contextPath === activeContextPathRef.current)
+
+        if (generatingMessage) {
+          const targetAssistantId = `assistant-${generatingMessage.seq}`
+          const alreadyTrackingSameStream =
+            streamingMessageIdRef.current === targetAssistantId && streamingSeq === generatingMessage.seq
+
+          if (!alreadyTrackingSameStream && !stoppedStreamingSeqRef.current.has(generatingMessage.seq)) {
+            streamingMessageIdRef.current = targetAssistantId
+            setStreamingSeq(generatingMessage.seq)
+            setLoading(true)
+            const lastEventId =
+              generatingMessage.sections?.length === 0
+                ? -1
+                : generatingMessage.lastStreamingChunkIndex
+            startStreaming(
+              currentSessionId,
+              generatingMessage.seq,
+              generatingMessage.contextPath,
+              lastEventId,
+            )
+          }
+        }
+
+        const nextLatest = Math.max(
+          localLatest,
+          newestIncomingSeq,
+          response.latestContextSeq ?? localLatest,
+        )
+        renderedContextLatestSeqRef.current = nextLatest
+
+        setPaginationState((prev) => ({
+          ...prev,
+          latestSeq: Math.max(prev.latestSeq, response.latestSeq ?? prev.latestSeq),
+          newestSeq: Math.max(prev.newestSeq ?? 0, newestIncomingSeq || prev.newestSeq || 0),
+          hasMoreNew: response.hasMore,
+        }))
+
+        if (!response.hasMore && nextLatest >= remoteLatest) {
+          break
+        }
+      }
+    } catch (err) {
+      console.error('增量同步消息失败:', err)
+    } finally {
+      contextSyncPollInFlightRef.current = false
+    }
+  }, [
+    currentSessionId,
+    isStopping,
+    isSwitchingSession,
+    loading,
+    setLoading,
+    setMessages,
+    setPaginationState,
+    setStreamingSeq,
+    startStreaming,
+    streamingSeq,
+  ])
+
+  useEffect(() => {
+    if (!currentSessionId) {
+      return
+    }
+
+    if (contextSyncTimerRef.current !== null) {
+      window.clearInterval(contextSyncTimerRef.current)
+      contextSyncTimerRef.current = null
+    }
+
+    sessionEventsLastSignalAtRef.current = Date.now()
+    nextContextSyncAtRef.current = Date.now()
+
+    contextSyncTimerRef.current = window.setInterval(() => {
+      const now = Date.now()
+      if (now < nextContextSyncAtRef.current) {
+        return
+      }
+
+      const activeItem = contextPathItemsRef.current.find((item) => item.contextPath === activeContextPathRef.current)
+      const remoteLatest = typeof activeItem?.latestSeq === 'number' ? activeItem.latestSeq : 0
+      const localLatest = renderedContextLatestSeqRef.current
+      const hasSeqGap = remoteLatest > localLatest
+      const isContextBusy = activeItem?.hasRunningHandler === true
+      const isSseStale = now - sessionEventsLastSignalAtRef.current > 45_000
+
+      let baseDelayMs = isContextBusy ? 3_000 : 12_000
+      if (isSseStale) {
+        baseDelayMs = 4_000
+      }
+      if (hasSeqGap) {
+        baseDelayMs = 1_500
+      }
+
+      const jitter = Math.floor(baseDelayMs * (Math.random() * 0.2))
+      nextContextSyncAtRef.current = now + baseDelayMs + jitter
+
+      if (hasSeqGap || isContextBusy || isSseStale) {
+        void syncActiveContextIncremental()
+      }
+    }, 1000)
+
+    return () => {
+      if (contextSyncTimerRef.current !== null) {
+        window.clearInterval(contextSyncTimerRef.current)
+        contextSyncTimerRef.current = null
+      }
+    }
+  }, [currentSessionId, syncActiveContextIncremental])
+
+  useEffect(() => {
+    if (!currentSessionId) {
+      return
+    }
+    void syncActiveContextIncremental()
+  }, [contextSyncNonce, currentSessionId, syncActiveContextIncremental])
 
   useEffect(() => {
     const container = messagesContainerRef.current
@@ -902,45 +1015,13 @@ function SessionPage() {
     startStreaming,
     loadHistory,
   })
-  useEffect(() => {
-    embedSendMessageRef.current = sendMessage
+
+  const sendMessageWithCurrentConnectedObject = useCallback(async (content: string): Promise<boolean> => {
+    const currentConnectedObjectId = (window as Window & { __higoCurrentConnectedObjectId?: string | null }).__higoCurrentConnectedObjectId || undefined
+    return sendMessage(content, {
+      currentConnectedObjectId,
+    })
   }, [sendMessage])
-
-  useEffect(() => {
-    if (!currentSessionId || loading || isStopping) {
-      return
-    }
-
-    if (flushingEmbedMessagesRef.current) {
-      return
-    }
-
-    const flushQueuedEmbedMessages = async () => {
-      flushingEmbedMessagesRef.current = true
-      try {
-        let progressed = true
-        while (progressed) {
-          progressed = false
-          const index = pendingEmbedMessagesRef.current.findIndex((item) => item.sessionId === currentSessionId)
-          if (index < 0) {
-            break
-          }
-
-          const [queued] = pendingEmbedMessagesRef.current.splice(index, 1)
-          const ok = await embedSendMessageRef.current(queued.text)
-          if (!ok) {
-            pendingEmbedMessagesRef.current.splice(index, 0, queued)
-            break
-          }
-          progressed = true
-        }
-      } finally {
-        flushingEmbedMessagesRef.current = false
-      }
-    }
-
-    void flushQueuedEmbedMessages()
-  }, [currentSessionId, loading, isStopping])
 
   const { handleSend, handleQuickUploadIntent } = useSessionInputActions({
     loading,
@@ -949,7 +1030,7 @@ function SessionPage() {
     currentSessionId,
     streamingSeq,
     inputRef,
-    sendMessage,
+    sendMessage: sendMessageWithCurrentConnectedObject,
   })
 
   useEffect(() => {
@@ -968,127 +1049,36 @@ function SessionPage() {
         return
       }
 
-      void sendMessage(content)
+      void sendMessageWithCurrentConnectedObject(content)
     }
 
     window.addEventListener('session:requestSendMessage', handleRequestSendMessage)
     return () => {
       window.removeEventListener('session:requestSendMessage', handleRequestSendMessage)
     }
-  }, [currentSessionId, isEmbeddedReadonly, sendMessage])
+  }, [currentSessionId, isEmbeddedReadonly, sendMessageWithCurrentConnectedObject])
 
   useEffect(() => {
-    if (!embedParentOrigin) {
+    if (!currentSessionId) {
       return
     }
 
-    const router = new FrameMessageRouter({
-      allowedParentOrigins: [embedParentOrigin],
-      targetParentOrigin: embedTargetParentOrigin ?? '*',
-      handlers: {
-        onInit: async (payload) => {
-          embedInitRef.current = payload
-        },
-        onUpsertSession: async () => {
-          if (!embedInitRef.current) {
-            throw new Error('embed init payload is missing')
-          }
-
-          const response = await upsertEmbeddedSession({
-            externalSessionKey: embedInitRef.current.session.externalSessionKey,
-            embedSource: embedInitRef.current.session.embedSource,
-            title: embedInitRef.current.session.title,
-            metadata: embedInitRef.current.session.metadata,
-          })
-
-          if (response.id !== currentSessionIdRef.current) {
-            navigate(`/home/session/${response.id}${window.location.search}`, { replace: true })
-          }
-
-          const boundSession: SessionBoundPayload = {
-            sessionId: response.id,
-            mode: response.mode,
-            sessionType: 'embedded',
-            readonlyInMain: response.readonlyInMain ?? true,
-          }
-
-          return boundSession
-        },
-        onSendMessage: async (payload) => {
-          if (!payload.text?.trim()) {
-            return
-          }
-
-          if (payload.sessionId !== currentSessionIdRef.current) {
-            navigate(`/home/session/${payload.sessionId}${window.location.search}`, { replace: true })
-            pendingEmbedMessagesRef.current.push({
-              sessionId: payload.sessionId,
-              text: payload.text,
-            })
-            return
-          }
-
-          const ok = await embedSendMessageRef.current(payload.text)
-          if (!ok) {
-            pendingEmbedMessagesRef.current.push({
-              sessionId: payload.sessionId,
-              text: payload.text,
-            })
-          }
-        },
-        onRegisterTool: async (payload) => {
-          registeredEmbedToolNamesRef.current.add(payload.tool.name)
-          await registerEmbeddedSessionTool(payload.sessionId, {
-            name: payload.tool.name,
-            description: payload.tool.description,
-            inputSchema: payload.tool.inputSchema,
-          })
-        },
-        onUnregisterTool: async (payload) => {
-          registeredEmbedToolNamesRef.current.delete(payload.toolName)
-          await unregisterEmbeddedSessionTool(payload.sessionId, payload.toolName)
-        },
-        onToolResult: async (payload) => {
-          await reportEmbeddedToolResult(payload.sessionId, {
-            callId: payload.callId,
-            ok: payload.ok,
-            result: payload.result,
-            error: payload.error,
-            errorMessage: payload.error?.message,
-          })
-        },
-        onSetReadonly: async (payload) => {
-          setEmbedReadonlyOverride(payload.readonly)
-        },
-      },
-    })
-
-    embedRouterRef.current = router
-
-    if (!user) {
-      router.emitAuthRequired('/login')
-      return () => {
-        router.dispose()
-        if (embedRouterRef.current === router) {
-          embedRouterRef.current = null
-        }
-      }
+    const bridge = {
+      sessionId: currentSessionId,
+      sendMessage,
     }
 
-    router.start()
+    ;(window as Window & { __higoEmbedSessionBridge?: { sessionId: string; sendMessage: typeof sendMessage } | null }).__higoEmbedSessionBridge = bridge
+    window.dispatchEvent(new CustomEvent('embed:sessionBridgeChanged'))
 
     return () => {
-      router.dispose()
-      if (embedRouterRef.current === router) {
-        embedRouterRef.current = null
+      const win = window as Window & { __higoEmbedSessionBridge?: { sessionId: string; sendMessage: typeof sendMessage } | null }
+      if (win.__higoEmbedSessionBridge?.sessionId === currentSessionId) {
+        win.__higoEmbedSessionBridge = null
+        window.dispatchEvent(new CustomEvent('embed:sessionBridgeChanged'))
       }
     }
-  }, [embedParentOrigin, embedTargetParentOrigin, navigate, user])
-
-  useEffect(() => {
-    emittedEmbedToolCallIdsRef.current.clear()
-    registeredEmbedToolNamesRef.current.clear()
-  }, [currentSessionId])
+  }, [currentSessionId, sendMessage])
 
   // 清理流式连接
   useEffect(() => {
@@ -1466,44 +1456,6 @@ function SessionPage() {
         </Paper>
       )}
 
-      {isEmbeddedReadonly && (
-        <Paper
-          elevation={0}
-          sx={{
-            mb: 2,
-            px: 2,
-            py: 1.5,
-            borderRadius: 2,
-            border: '1px solid',
-            borderColor: 'rgba(103, 80, 164, 0.24)',
-            backgroundColor: 'rgba(103, 80, 164, 0.06)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 1,
-            flexWrap: 'wrap',
-          }}
-        >
-          <Box>
-            <Typography variant="body2" sx={{ color: '#21005D', fontWeight: 600 }}>
-              当前会话为嵌入式只读会话
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              该会话只能在嵌入来源中发送消息和执行交互工具，主站仅提供历史查看。
-            </Typography>
-          </Box>
-          <Chip
-            label={sessionMeta?.embedSource ? `来源：${sessionMeta.embedSource}` : '嵌入式'}
-            size="small"
-            sx={{
-              color: '#4D2F7A',
-              backgroundColor: 'rgba(103, 80, 164, 0.14)',
-              fontWeight: 600,
-            }}
-          />
-        </Paper>
-      )}
-
       <SessionMessageList
         sessionId={sessionId}
         messages={messages}
@@ -1759,29 +1711,6 @@ function SessionPage() {
             },
           }}
         />
-        <Button
-          size="small"
-          variant={renderMarkdown ? 'contained' : 'outlined'}
-          onClick={() => setRenderMarkdown((prev) => !prev)}
-          disabled={loading || isStopping || isEmbeddedReadonly}
-          sx={{
-            minWidth: 76,
-            height: 30,
-            borderRadius: '999px',
-            px: 1.2,
-            fontSize: '0.72rem',
-            whiteSpace: 'nowrap',
-            color: renderMarkdown ? '#fff' : 'text.secondary',
-            backgroundColor: renderMarkdown ? '#6750A4' : 'transparent',
-            borderColor: 'divider',
-            '&:hover': {
-              backgroundColor: renderMarkdown ? '#5C4796' : 'action.hover',
-              borderColor: renderMarkdown ? '#5C4796' : 'text.secondary',
-            },
-          }}
-        >
-          {renderMarkdown ? 'MD 渲染' : 'MD 原文'}
-        </Button>
         <IconButton
           onClick={streamingSeq ? handleStop : handleSend}
           disabled={isEmbeddedReadonly || isStopping || (streamingSeq ? false : loading)}

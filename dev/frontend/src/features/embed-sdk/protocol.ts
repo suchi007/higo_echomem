@@ -1,22 +1,28 @@
 export const EMBED_CHANNEL = 'higo-embed' as const
-export const EMBED_VERSION = '1.0' as const
+export const EMBED_VERSION = '2.0' as const
 
 export type EmbedCommandType =
+  | 'HIGO_FRAME_EMBED_PROBE'
   | 'HIGO_EMBED_INIT'
-  | 'HIGO_SESSION_UPSERT'
+  | 'HIGO_BIND_SESSION'
   | 'HIGO_SEND_MESSAGE'
-  | 'HIGO_REGISTER_TOOL'
-  | 'HIGO_UNREGISTER_TOOL'
-  | 'HIGO_TOOL_RESULT'
-  | 'HIGO_SET_READONLY'
+  | 'HIGO_CONNECTED_OBJECT_UPSERT'
+  | 'HIGO_CONNECTED_OBJECT_HEARTBEAT'
+  | 'HIGO_CONNECTED_OBJECT_UNREGISTER'
+  | 'HIGO_CONNECTED_OBJECT_TOOL_REGISTER'
+  | 'HIGO_CONNECTED_OBJECT_TOOL_UNREGISTER'
+  | 'HIGO_CONNECTED_OBJECT_TOOL_RESULT'
   | 'HIGO_DESTROY'
 
 export type EmbedEventType =
-  | 'HIGO_EMBED_READY'
+  | 'HIGO_PARENT_EMBED_ACK'
+  | 'HIGO_READY'
   | 'HIGO_AUTH_REQUIRED'
   | 'HIGO_SESSION_BOUND'
+  | 'HIGO_CONNECTED_OBJECT_BOUND'
+  | 'HIGO_CONNECTED_OBJECT_STATUS_CHANGED'
+  | 'HIGO_CONNECTED_OBJECT_TOOL_CALL'
   | 'HIGO_MESSAGE_EVENT'
-  | 'HIGO_TOOL_CALL'
   | 'HIGO_ACK'
   | 'HIGO_ERROR'
 
@@ -32,8 +38,7 @@ export interface EmbedEnvelope<TPayload = unknown> {
 }
 
 export interface EmbedSessionConfig {
-  externalSessionKey: string
-  embedSource: string
+  sessionId?: string
   title?: string
   metadata?: Record<string, unknown>
 }
@@ -43,42 +48,66 @@ export interface EmbedUiConfig {
   locale?: 'zh-CN' | 'en-US'
 }
 
+export interface EmbedConnectionConfig {
+  connectionId?: string
+}
+
 export interface EmbedInitPayload {
-  session: EmbedSessionConfig
+  session?: EmbedSessionConfig
   ui?: EmbedUiConfig
+  connection?: EmbedConnectionConfig
+  auth?: {
+    token?: string
+  }
 }
 
 export interface SessionBoundPayload {
   sessionId: string
   mode: 'existing' | 'created'
-  sessionType: 'embedded'
-  readonlyInMain: boolean
 }
 
 export interface SendMessagePayload {
-  sessionId: string
+  sessionId?: string
   text: string
+  currentObjectRef?: ConnectedObjectRef
 }
 
-export interface SessionToolSpec {
+export interface ConnectedObjectRef {
+  objectType: string
+  objectIdempotencyKey: string
+}
+
+export interface ConnectedObjectUpsertPayload {
+  objectType: string
+  objectIdempotencyKey: string
+  displayName?: string
+  operationSummary?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface ConnectedObjectHeartbeatPayload {
+  objectRef: ConnectedObjectRef
+  ts?: number
+}
+
+export interface ConnectedObjectUnregisterPayload {
+  objectRef: ConnectedObjectRef
+}
+
+export interface ConnectedObjectToolSpec {
   name: string
   description: string
   inputSchema?: Record<string, unknown>
 }
 
-export interface RegisterToolPayload {
-  sessionId: string
-  tool: SessionToolSpec
+export interface ConnectedObjectToolRegisterPayload {
+  objectRef: ConnectedObjectRef
+  tool: ConnectedObjectToolSpec
 }
 
-export interface UnregisterToolPayload {
-  sessionId: string
+export interface ConnectedObjectToolUnregisterPayload {
+  objectRef: ConnectedObjectRef
   toolName: string
-}
-
-export interface SetReadonlyPayload {
-  sessionId: string
-  readonly: boolean
 }
 
 export interface AckPayload {
@@ -98,21 +127,32 @@ export interface MessageEventPayload {
   phase: 'create' | 'append' | 'complete'
 }
 
-export interface ToolCallPayload {
-  sessionId: string
+export interface ConnectedObjectBoundPayload {
+  id: string
+  objectType: string
+  objectIdempotencyKey: string
+  mode: 'created' | 'existing'
+}
+
+export interface ConnectedObjectStatusChangedPayload {
+  id: string
+  state: 'online' | 'stale' | 'offline_pending_cleanup'
+  lastHeartbeatAt?: string | null
+}
+
+export interface ConnectedObjectToolCallPayload {
+  objectRef: ConnectedObjectRef
   callId: string
   toolName: string
   args: unknown
 }
 
-export interface ToolResultPayload {
-  sessionId: string
+export interface ConnectedObjectToolResultPayload {
+  objectRef: ConnectedObjectRef
   callId: string
   ok: boolean
   result?: unknown
-  error?: {
-    message: string
-  }
+  errorMessage?: string
 }
 
 export function createEmbedEnvelope<TPayload = unknown>(

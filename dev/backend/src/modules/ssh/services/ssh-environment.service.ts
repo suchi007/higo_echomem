@@ -26,6 +26,7 @@ import { UpdateSshEnvironmentDto } from '../dtos/update-ssh-environment.dto';
 import { SshEnvironmentResponseDto } from '../dtos/ssh-environment-response.dto';
 import { EncryptionService } from '../../../common/services/encryption.service';
 import { SshConnectionPoolService } from './ssh-connection-pool.service';
+import { SshCapabilityMappingService } from './ssh-capability-mapping.service';
 
 interface UploadFileResult {
   name: string;
@@ -54,12 +55,14 @@ export class SshEnvironmentService {
   private static readonly MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
   private static readonly MAX_UPLOAD_FILES = 20;
   private static readonly MAX_UPLOAD_FILE_BYTES = 200 * 1024 * 1024;
+  private static readonly STALE_SUCCESS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
   constructor(
     @InjectRepository(SshEnvironment)
     private readonly sshEnvRepository: Repository<SshEnvironment>,
     private readonly encryptionService: EncryptionService,
     private readonly connectionPool: SshConnectionPoolService,
+    private readonly capabilityMappingService: SshCapabilityMappingService,
   ) {}
 
   async findAll(userId: string): Promise<SshEnvironmentResponseDto[]> {
@@ -144,29 +147,37 @@ export class SshEnvironmentService {
     }
   }
 
-  async disconnect(userId: string, id: string): Promise<{ id: string; status: string; message: string }> {
-    await this.findOwnedEnvironmentOrFail(userId, id);
+  async healthCheck(userId: string, id: string): Promise<{ status: 'healthy' | 'unhealthy' | 'disconnected' | 'reconnecting' | 'dead' | 'fault'; message?: string }> {
+    const env = await this.findOwnedEnvironmentOrFail(userId, id);
 
-    // 检查是否已连接
-    const poolStatus = await this.connectionPool.healthCheck(id);
-    if (poolStatus !== 'healthy') {
-      throw new ConflictException('连接不存在或已断开');
+    await this.connectionPool.touchEnvironmentCheckActivity(id);
+
+    if (env.reconnectState === 'reconnecting') {
+      return {
+        status: 'reconnecting',
+        message: 'Connection is reconnecting',
+      };
     }
 
-    // 断开连接
-    await this.connectionPool.disconnect(id);
+    if (env.reconnectState === 'dead') {
+      return {
+        status: 'dead',
+        message: 'Connection is marked dead link',
+      };
+    }
 
-    return {
-      id,
-      status: 'DISCONNECTED',
-      message: 'SSH连接已断开',
-    };
-  }
-
-  async healthCheck(userId: string, id: string): Promise<{ status: 'healthy' | 'unhealthy' | 'disconnected'; message?: string }> {
-    await this.findOwnedEnvironmentOrFail(userId, id);
+    if (this.isStaleFault(this.getActivityAnchor(env))) {
+      return {
+        status: 'fault',
+        message: 'No SSH activity in the last 24 hours',
+      };
+    }
 
     const poolStatus = await this.connectionPool.healthCheck(id);
+
+    if (poolStatus === 'healthy') {
+      await this.connectionPool.touchEnvironmentActivity(id);
+    }
 
     const messages = {
       healthy: 'Connection is healthy',
@@ -183,12 +194,13 @@ export class SshEnvironmentService {
   async restart(userId: string, id: string): Promise<{ id: string; status: string; message: string }> {
     await this.findOwnedEnvironmentOrFail(userId, id);
 
-    await this.connectionPool.restart(id);
+    await this.connectionPool.forceReconnect(id, userId);
+    await this.capabilityMappingService.refreshMappingsByEnvironment(id);
 
     return {
       id,
-      status: 'restarting',
-      message: 'SSH环境正在重启中',
+      status: 'reconnecting',
+      message: 'SSH通道已触发强制重连',
     };
   }
 
@@ -1088,6 +1100,12 @@ export class SshEnvironmentService {
   }
 
   private toResponseDto(env: SshEnvironment): SshEnvironmentResponseDto {
+    const now = Date.now();
+    const reconnectingDurationSeconds =
+      env.reconnectState === 'reconnecting' && env.reconnectStartedAt
+        ? Math.max(0, Math.floor((now - new Date(env.reconnectStartedAt).getTime()) / 1000))
+        : 0;
+
     return {
       id: env.id,
       name: env.name,
@@ -1101,8 +1119,43 @@ export class SshEnvironmentService {
       provisionStatus: env.provisionStatus,
       provisionError: env.provisionError,
       remoteHomeDirectory: env.remoteHomeDirectory,
+      status: this.deriveDisplayStatus(env),
+      lastConnectSuccessAt: env.lastConnectSuccessAt,
+      lastActiveAt: env.lastActiveAt,
+      lastCheckAt: env.lastCheckAt,
+      reconnectState: env.reconnectState,
+      reconnectStartedAt: env.reconnectStartedAt,
+      reconnectingDurationSeconds,
+      reconnectFailureCount: env.reconnectFailureCount,
+      reconnectNextAttemptAt: env.reconnectNextAttemptAt,
+      reconnectLastError: env.reconnectLastError,
       createdAt: env.createdAt,
       updatedAt: env.updatedAt,
     };
+  }
+
+  private deriveDisplayStatus(env: SshEnvironment): 'healthy' | 'disconnected' | 'reconnecting' | 'dead' | 'fault' {
+    if (env.reconnectState === 'reconnecting') {
+      return 'reconnecting';
+    }
+    if (env.reconnectState === 'dead') {
+      return 'dead';
+    }
+    const activityAnchor = this.getActivityAnchor(env);
+    if (this.isStaleFault(activityAnchor)) {
+      return 'fault';
+    }
+    return activityAnchor ? 'healthy' : 'disconnected';
+  }
+
+  private getActivityAnchor(env: Pick<SshEnvironment, 'lastActiveAt' | 'lastConnectSuccessAt'>): Date | null {
+    return env.lastActiveAt ?? env.lastConnectSuccessAt;
+  }
+
+  private isStaleFault(lastConnectSuccessAt: Date | null): boolean {
+    if (!lastConnectSuccessAt) {
+      return false;
+    }
+    return Date.now() - new Date(lastConnectSuccessAt).getTime() > SshEnvironmentService.STALE_SUCCESS_WINDOW_MS;
   }
 }

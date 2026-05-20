@@ -19,6 +19,7 @@ import {
   sshExecuteExecutor,
   setSshConnectionPool as setSshExecutePool,
   setSshCapabilityExecutionAuthService,
+  setSshCapabilityMappingService as setSshExecuteCapabilityMappingService,
 } from './ssh-execute.tool';
 import {
   sshListDefinition,
@@ -59,6 +60,16 @@ import { AccessMappingService } from '../../../ssh/services/access-mapping.servi
 import { AiService } from '../../../ai/ai.service';
 import { SshCapabilityMappingService } from '../../../ssh/services/ssh-capability-mapping.service';
 import { SshCapabilityExecutionAuthService } from '../../../ssh/services/ssh-capability-execution-auth.service';
+import { ConnectedObjectService } from '../../../connected-object/connected-object.service';
+import {
+  connectedObjectFindDefinition,
+  connectedObjectFindExecutor,
+  connectedObjectToolCallDefinition,
+  connectedObjectToolCallExecutor,
+  connectedObjectToolGuideDefinition,
+  connectedObjectToolGuideExecutor,
+  setConnectedObjectGatewayService,
+} from './connected-object-gateway.tool';
 
 /**
  * 注册所有内置工具
@@ -101,6 +112,7 @@ export function registerBuiltinTools(
   },
   capabilityMappingService?: SshCapabilityMappingService,
   capabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
+  connectedObjectService?: ConnectedObjectService,
 ): void {
   // 如果提供了SSH连接池，注入到需要它的工具中
   if (sshPool) {
@@ -116,10 +128,15 @@ export function registerBuiltinTools(
 
   if (capabilityMappingService) {
     setSshCapabilityMappingService(capabilityMappingService);
+    setSshExecuteCapabilityMappingService(capabilityMappingService);
   }
 
   if (capabilityExecutionAuthService) {
     setSshCapabilityExecutionAuthService(capabilityExecutionAuthService);
+  }
+
+  if (connectedObjectService) {
+    setConnectedObjectGatewayService(connectedObjectService);
   }
 
   if (messageService && handlerService) {
@@ -157,6 +174,18 @@ export function registerBuiltinTools(
     {
       definition: focusUpdateDefinition,
       executor: focusUpdateExecutor,
+    },
+    {
+      definition: connectedObjectFindDefinition,
+      executor: connectedObjectFindExecutor,
+    },
+    {
+      definition: connectedObjectToolGuideDefinition,
+      executor: connectedObjectToolGuideExecutor,
+    },
+    {
+      definition: connectedObjectToolCallDefinition,
+      executor: connectedObjectToolCallExecutor,
     },
     {
       definition: sshListDefinition,
@@ -218,3 +247,11 @@ export {
   focusUpdateDefinition,
   focusUpdateExecutor,
 } from './focus-update.tool';
+export {
+  connectedObjectFindDefinition,
+  connectedObjectFindExecutor,
+  connectedObjectToolGuideDefinition,
+  connectedObjectToolGuideExecutor,
+  connectedObjectToolCallDefinition,
+  connectedObjectToolCallExecutor,
+} from './connected-object-gateway.tool';

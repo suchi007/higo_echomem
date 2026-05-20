@@ -27,17 +27,37 @@ function LoginPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const redirectTarget = (() => {
+    const currentHost = window.location.hostname.toLowerCase()
+    const isAllowedRedirectHost = (host: string) => {
+      const normalized = host.toLowerCase()
+      return normalized === currentHost || normalized.endsWith(`.${currentHost}`)
+    }
+
     const redirectFromQuery = new URLSearchParams(location.search).get('redirect')
-    if (redirectFromQuery && redirectFromQuery.startsWith('/')) {
-      return redirectFromQuery
+    if (redirectFromQuery) {
+      if (redirectFromQuery.startsWith('/')) {
+        return { mode: 'internal' as const, value: redirectFromQuery }
+      }
+
+      try {
+        const candidate = new URL(redirectFromQuery)
+        if ((candidate.protocol === 'http:' || candidate.protocol === 'https:') && isAllowedRedirectHost(candidate.hostname)) {
+          return { mode: 'external' as const, value: candidate.toString() }
+        }
+      } catch {
+        // ignore invalid redirect query
+      }
     }
 
     const from = location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null
     if (!from?.from?.pathname) {
-      return '/home'
+      return { mode: 'internal' as const, value: '/home' }
     }
 
-    return `${from.from.pathname}${from.from.search ?? ''}${from.from.hash ?? ''}`
+    return {
+      mode: 'internal' as const,
+      value: `${from.from.pathname}${from.from.search ?? ''}${from.from.hash ?? ''}`,
+    }
   })()
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -46,7 +66,11 @@ function LoginPage() {
 
     try {
       await login({ username, password })
-      navigate(redirectTarget, { replace: true })
+      if (redirectTarget.mode === 'external') {
+        window.location.assign(redirectTarget.value)
+        return
+      }
+      navigate(redirectTarget.value, { replace: true })
     } catch {
       // 错误已在 AuthContext 中处理
     }

@@ -59,7 +59,15 @@ export class MessageController {
     @CurrentUser() user: User,
   ): Promise<{ code: number; data: SendMessageResult }> {
     const contextPath = this.parseContextPath(contextPathRaw);
-    const { content, images, afterSeq, beforeSeq, limit = 20, clientContext } = sendMessageDto;
+    const {
+      content,
+      images,
+      afterSeq,
+      beforeSeq,
+      limit = 20,
+      clientContext,
+      currentConnectedObjectId,
+    } = sendMessageDto;
 
     // 参数互斥校验：afterSeq 与 beforeSeq 不能同时提供
     if (afterSeq !== undefined && beforeSeq !== undefined) {
@@ -198,6 +206,7 @@ export class MessageController {
         content,
         images,
         clientContext,
+        currentConnectedObjectId,
       ).then(() => {
         // Handler 完成，释放锁
         this.sessionQueueService.releaseLock(sessionId, contextPath);

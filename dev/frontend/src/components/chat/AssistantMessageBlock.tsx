@@ -8,7 +8,7 @@
  * - 只有 content 才会分隔思考过程卡片
  */
 
-import { memo, useState, useEffect, useMemo } from 'react'
+import { memo, useState, useEffect, useMemo, useRef } from 'react'
 import { Box, Typography } from '@mui/material'
 import type { MessageFragment } from '../../types/message'
 import { ContentBlock } from './ContentBlock'
@@ -208,64 +208,22 @@ export function AssistantMessageBlock({
   // 内部状态管理：每个消息块自己维护展开状态
   // 使用 Map 存储每个 group 的展开状态，key 为 groupId
   const [expandedGroups, setExpandedGroups] = useState<Map<string, boolean>>(new Map())
+  const userControlledGroupsRef = useRef<Set<string>>(new Set())
+  const autoCollapsedByContentRef = useRef(false)
+
+  useEffect(() => {
+    userControlledGroupsRef.current = new Set()
+    autoCollapsedByContentRef.current = false
+  }, [messageId])
 
   const handleToggleGroup = (groupKey: string) => {
+    userControlledGroupsRef.current.add(groupKey)
     setExpandedGroups((prev) => {
       const next = new Map(prev)
       next.set(groupKey, !next.get(groupKey))
       return next
     })
   }
-
-  // 初始化：使用 defaultExpanded 设置初始状态
-  useEffect(() => {
-    if (fragments.length > 0) {
-      // 每次 defaultExpanded 变化时，重新初始化所有组的状态
-      // 这样可以确保切换 session 或消息状态变化时，卡片能正确折叠/展开
-      const initialMap = new Map<string, boolean>()
-      fragments.forEach((_, idx) => {
-        const groupKey = `${messageId}-group-${idx}`
-        initialMap.set(groupKey, defaultExpanded)
-      })
-      setExpandedGroups(initialMap)
-    }
-  }, [messageId, defaultExpanded, fragments.length])
-
-  // 监听 foldSignal 变化：当外层通知折叠时，折叠所有 thinking 组
-  useEffect(() => {
-    if (foldSignal > 0) {
-      // 收到折叠信号，折叠所有 thinking 组
-      setExpandedGroups((prev) => {
-        const next = new Map(prev)
-        fragments.forEach((fragment, idx) => {
-          if (fragment.type !== 'content') {
-            const groupKey = `${messageId}-group-${idx}`
-            next.set(groupKey, false)
-          }
-        })
-        return next
-      })
-    }
-  }, [foldSignal, messageId, fragments])
-
-  // 自动折叠：当 fragments 中出现 content 时，折叠紧邻的上一个 thinking 组
-  useEffect(() => {
-    if (fragments.length === 0) return
-
-    // 只把有可见文本的 content 视为正文分隔符
-    const firstContentIndex = fragments.findIndex((f) => hasVisibleContent(f))
-    if (firstContentIndex === -1 || firstContentIndex === 0) return
-
-    // 只折叠紧邻在 content 之前的那个 thinking 组
-    const prevThinkingIndex = firstContentIndex - 1
-    const groupKey = `${messageId}-group-${prevThinkingIndex}`
-    
-    setExpandedGroups((prev) => {
-      const next = new Map(prev)
-      next.set(groupKey, false)
-      return next
-    })
-  }, [fragments.length, messageId]) // 只在 fragments 长度变化时检查
 
   // 按顺序分组：连续的 (reasoning|tool) 合并为"思考过程"，连续的 content 合并为"正文"
   // 每组：{ type: 'thinking' | 'content', fragments: MessageFragment[] }
@@ -294,6 +252,85 @@ export function AssistantMessageBlock({
 
     return nextGroups
   }, [fragments])
+
+  // 初始化/补齐：切换消息时重建；同一消息内 fragment 增长时保留现有展开状态，仅为新组补默认值。
+  useEffect(() => {
+    if (groups.length === 0) {
+      setExpandedGroups(new Map())
+      return
+    }
+
+    setExpandedGroups((prev) => {
+      const isNewMessage = !Array.from(prev.keys()).some((key) => key.startsWith(`${messageId}-group-`))
+      const next = isNewMessage ? new Map<string, boolean>() : new Map(prev)
+      let changed = isNewMessage
+
+      groups.forEach((_, idx) => {
+        const groupKey = `${messageId}-group-${idx}`
+        if (!next.has(groupKey)) {
+          next.set(groupKey, defaultExpanded)
+          changed = true
+        }
+      })
+
+      for (const key of Array.from(next.keys())) {
+        if (key.startsWith(`${messageId}-group-`)) {
+          const groupIndex = Number(key.slice(`${messageId}-group-`.length))
+          if (!Number.isInteger(groupIndex) || groupIndex < 0 || groupIndex >= groups.length) {
+            next.delete(key)
+            changed = true
+          }
+        }
+      }
+
+      return changed ? next : prev
+    })
+  }, [defaultExpanded, groups, messageId])
+
+  // 监听 foldSignal 变化：当外层通知折叠时，折叠所有 thinking 组
+  useEffect(() => {
+    if (foldSignal > 0 && isStreaming) {
+      // 收到折叠信号，折叠所有 thinking 组
+      setExpandedGroups((prev) => {
+        const next = new Map(prev)
+        groups.forEach((group, idx) => {
+          if (group.type === 'thinking') {
+            const groupKey = `${messageId}-group-${idx}`
+            if (!userControlledGroupsRef.current.has(groupKey)) {
+              next.set(groupKey, false)
+            }
+          }
+        })
+        return next
+      })
+    }
+  }, [foldSignal, groups, isStreaming, messageId])
+
+  // 自动折叠：当 fragments 中出现 content 时，折叠紧邻的上一个 thinking 组
+  useEffect(() => {
+    if (!isStreaming) return
+    if (groups.length === 0) return
+    if (autoCollapsedByContentRef.current) return
+
+    // 只把有可见文本的 content 视为正文分隔符
+    const firstContentIndex = groups.findIndex((group) => group.type === 'content')
+    if (firstContentIndex === -1 || firstContentIndex === 0) return
+
+    // 只折叠紧邻在 content 之前的那个 thinking 组
+    const prevThinkingIndex = firstContentIndex - 1
+    const groupKey = `${messageId}-group-${prevThinkingIndex}`
+    autoCollapsedByContentRef.current = true
+
+    if (userControlledGroupsRef.current.has(groupKey)) {
+      return
+    }
+    
+    setExpandedGroups((prev) => {
+      const next = new Map(prev)
+      next.set(groupKey, false)
+      return next
+    })
+  }, [groups, isStreaming, messageId])
 
   // 防御性检查：正常情况下 fragments 不应该为空（sectionsToFragments 会确保创建空 fragment）
   if (!fragments || fragments.length === 0) {

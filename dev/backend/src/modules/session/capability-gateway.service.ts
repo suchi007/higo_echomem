@@ -5,6 +5,7 @@ import { MessageService } from './message.service';
 import { subAgentExecutor } from './tools/builtins/sub-agent.tool';
 import type { ToolContext } from './tools/tool.types';
 import { CapabilityExecutionBinding, CapabilityHttpError } from '../ssh/services/ssh-capability-execution-auth.service';
+import { inferFocusType, isCompliantFocusUri } from './focus-uri.util';
 
 interface CapabilityRouteDescriptor {
   route_id: string;
@@ -196,7 +197,7 @@ export class CapabilityGatewayService {
         '1) GET /v1/capabilities/help 查看总览与下一步入口',
         '2) GET /v1/capabilities/help/capabilities 获取能力列表',
         '3) GET /v1/capabilities/help/capabilities/{method} 查看参数与样例',
-        '4) 在同一 session + ssh环境 + context_path 下复用 HIGO_CAP_AUTH_KEY 调用 POST /v1/capabilities/rpc/{method}',
+        '4) 在同一 session + ssh环境 + context_path 下复用 HIGO_CAP_AUTH_KEY，并从 HIGO_CAP_PROPERTIES_FILE 读取 base_url/help_url 后调用 POST /v1/capabilities/rpc/{method}',
         '5) model.call 如预计耗时较长，可传 params.async=true，立即返回 model_call_request_id，再用 model.call.await 等待或轮询结果',
         '6) sub_agent 异步调用：先 sub_agent.launch 拿 target_context_path，再用 sub_agent.await 等待结果，最后 sub_agent.query 按 context_path 查询内容',
         '7) 请求体必须使用 {"params":{...}}，不要直接把参数放在顶层',
@@ -519,12 +520,14 @@ export class CapabilityGatewayService {
 
   private getExecutionScopeGuidance() {
     return {
-      env_vars: ['HIGO_CAP_BASE_URL', 'HIGO_CAP_AUTH_KEY', 'HIGO_CAP_HELP_URL'],
+      env_vars: ['HIGO_CAP_AUTH_KEY', 'HIGO_CAP_PROPERTIES_FILE'],
       key_scope: 'HIGO_CAP_AUTH_KEY 绑定到 session + ssh环境 + context_path。',
       lifecycle: '在同一 context_path 下，多次 ssh_execute 会注入并复用同一个 auth key。',
-      required_pattern: '可先用一次 ssh_execute 获取 help，再在后续 ssh_execute 复用同 context_path key 调用能力。',
+      properties_file_path: '~/.higo/sys/capabilities.properties',
+      properties_keys: ['base_url', 'help_url', 'timeout_ms', 'allowed_methods', 'auth_key_env'],
+      required_pattern: '可先用一次 ssh_execute 获取 HIGO_CAP_AUTH_KEY 与 HIGO_CAP_PROPERTIES_FILE，再在后续 ssh_execute 复用同 context_path key 调用能力。',
       anti_pattern: '切换到不同 context_path 后继续使用旧 key。',
-      correct_example: '在同一 context_path 的后续 ssh_execute 中执行: python3 -c "import os,requests; key=os.environ[\'HIGO_CAP_AUTH_KEY\']; base=os.environ[\'HIGO_CAP_BASE_URL\']; requests.post(f\"{base}/rpc/model.call\", headers={\"Authorization\":f\"Bearer {key}\"}, json={\"params\":{\"input\":{\"text\":\"hello\"}}})"',
+      correct_example: '在同一 context_path 的后续 ssh_execute 中执行: python3 -c "import os,pathlib,requests; key=os.environ[\'HIGO_CAP_AUTH_KEY\']; props={};\nfor line in pathlib.Path(os.environ[\'HIGO_CAP_PROPERTIES_FILE\'].replace(\'~\', str(pathlib.Path.home()))).read_text().splitlines():\n    line=line.strip();\n    if not line or line.startswith(\'#\') or \"=\" not in line: continue;\n    k,v=line.split(\"=\",1); props[k]=v.replace(\"\\\\:\\",\":\");\nbase=props[\'base_url\']; requests.post(f\"{base}/rpc/model.call\", headers={\"Authorization\":f\"Bearer {key}\"}, json={\"params\":{\"input\":{\"text\":\"hello\"}}})"',
     };
   }
 
@@ -778,6 +781,9 @@ export class CapabilityGatewayService {
     if (!uri) {
       throw new CapabilityHttpError('FOCUS_URI_REQUIRED', 'uri is required', 400);
     }
+    if (!isCompliantFocusUri(uri)) {
+      throw new CapabilityHttpError('FOCUS_INVALID_URI', 'uri must be ssh file resource or mapped app domain', 400);
+    }
 
     const effectiveAtSeq = await this.messageService.getLatestSeqByContext(auth.sessionId, auth.contextPath);
     if (!Number.isInteger(effectiveAtSeq) || effectiveAtSeq <= 0) {
@@ -786,7 +792,7 @@ export class CapabilityGatewayService {
 
     const focus = {
       version: 1,
-      type: this.inferFocusType(uri),
+      type: inferFocusType(uri),
       uri: uri.slice(0, 2048),
       title: title?.slice(0, 200),
       note: note?.slice(0, 500),
@@ -1218,26 +1224,4 @@ export class CapabilityGatewayService {
     return null;
   }
 
-  private inferFocusType(uri: string): 'ssh_file' | 'mapped_app' | 'url' {
-    if (/^\/api\/ssh-environments\/[^/]+\/files\/.+/i.test(uri)) {
-      return 'ssh_file';
-    }
-
-    try {
-      const parsed = new URL(uri);
-      if (/^\/api\/ssh-environments\/[^/]+\/files\/.+/i.test(parsed.pathname)) {
-        return 'ssh_file';
-      }
-
-      const suffix = (process.env.BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+/, '');
-      const host = parsed.hostname.toLowerCase();
-      if (suffix && (host === suffix || host.endsWith(`.${suffix}`))) {
-        return 'mapped_app';
-      }
-    } catch {
-      return 'url';
-    }
-
-    return 'url';
-  }
 }

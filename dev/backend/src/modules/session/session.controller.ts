@@ -22,9 +22,6 @@ import { SessionService } from './session.service';
 import { AiHandlerService } from './ai-handler.service';
 import { MessageService, SessionContextPathItem } from './message.service';
 import { CreateSessionDto } from './dto/create-session.dto';
-import { UpsertEmbeddedSessionDto } from './dto/upsert-embedded-session.dto';
-import { RegisterEmbeddedSessionToolDto } from './dto/register-embedded-session-tool.dto';
-import { ReportEmbeddedToolResultDto } from './dto/report-embedded-tool-result.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -133,10 +130,6 @@ export class SessionController {
     isFavorite: boolean;
     sshEnvironmentId?: string | null;
     workDirectory?: string | null;
-    sessionType?: 'normal' | 'embedded';
-    embedSource?: string | null;
-    externalSessionKey?: string | null;
-    readonlyInMain?: boolean;
   }) {
     return {
       id: session.id,
@@ -146,10 +139,6 @@ export class SessionController {
       isFavorite: session.isFavorite,
       sshEnvironmentId: session.sshEnvironmentId,
       workDirectory: session.workDirectory,
-      sessionType: session.sessionType ?? 'normal',
-      embedSource: session.embedSource ?? undefined,
-      externalSessionKey: session.externalSessionKey ?? undefined,
-      readonlyInMain: session.readonlyInMain ?? false,
     };
   }
 
@@ -166,19 +155,6 @@ export class SessionController {
     };
   }
 
-  @Post('embed/upsert')
-  @ApiOperation({ summary: '按外部业务键 upsert 嵌入式会话' })
-  async upsertEmbedded(
-    @CurrentUser() user: User,
-    @Body() upsertDto: UpsertEmbeddedSessionDto,
-  ) {
-    const result = await this.sessionService.upsertEmbedded(user.id, upsertDto);
-    return {
-      ...this.serializeSession(result.session),
-      mode: result.mode,
-    };
-  }
-
   @Get(':sessionId')
   @ApiOperation({ summary: '获取单个会话详情' })
   @UseGuards(SessionOwnershipGuard)
@@ -188,59 +164,6 @@ export class SessionController {
   ) {
     const session = await this.sessionService.findOne(user.id, sessionId);
     return this.serializeSession(session);
-  }
-
-  @Post(':sessionId/embed-tools')
-  @ApiOperation({ summary: '注册嵌入式会话工具（session 级）' })
-  @UseGuards(SessionOwnershipGuard)
-  async registerEmbeddedTool(
-    @CurrentUser() user: User,
-    @Param('sessionId') sessionId: string,
-    @Body() dto: RegisterEmbeddedSessionToolDto,
-  ) {
-    const tool = await this.sessionService.registerEmbeddedTool(user.id, sessionId, dto);
-    return {
-      id: tool.id,
-      sessionId: tool.sessionId,
-      name: tool.toolName,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-      createdAt: tool.createdAt.toISOString(),
-      updatedAt: tool.updatedAt.toISOString(),
-    };
-  }
-
-  @Delete(':sessionId/embed-tools/:toolName')
-  @ApiOperation({ summary: '移除嵌入式会话工具（session 级）' })
-  @UseGuards(SessionOwnershipGuard)
-  async unregisterEmbeddedTool(
-    @CurrentUser() user: User,
-    @Param('sessionId') sessionId: string,
-    @Param('toolName') toolName: string,
-  ) {
-    await this.sessionService.unregisterEmbeddedTool(user.id, sessionId, decodeURIComponent(toolName));
-    return;
-  }
-
-  @Post(':sessionId/embed-tools/call-result')
-  @ApiOperation({ summary: '回传嵌入式会话工具调用结果' })
-  @UseGuards(SessionOwnershipGuard)
-  async reportEmbeddedToolResult(
-    @CurrentUser() user: User,
-    @Param('sessionId') sessionId: string,
-    @Body() dto: ReportEmbeddedToolResultDto,
-  ) {
-    const result = await this.sessionService.reportEmbeddedToolResult(user.id, sessionId, dto);
-    return {
-      id: result.id,
-      sessionId: result.sessionId,
-      callId: result.callId,
-      ok: result.ok,
-      result: result.resultPayload,
-      errorMessage: result.errorMessage,
-      createdAt: result.createdAt.toISOString(),
-      updatedAt: result.updatedAt.toISOString(),
-    };
   }
 
   @Post()
@@ -379,6 +302,7 @@ export class SessionController {
   @ApiOperation({ summary: '订阅 session 级统一事件流（context-path + embedded tool invoke）' })
   @UseGuards(SessionOwnershipGuard)
   async watchSessionEvents(
+    @CurrentUser() user: User,
     @Param('sessionId') sessionId: string,
     @Query('include_snapshot') includeSnapshotRaw: string | undefined,
     @Headers('last-event-id') lastEventIdRaw: string | undefined,
@@ -405,9 +329,11 @@ export class SessionController {
 
     let previousSnapshot = await this.buildSessionContextPathSnapshot(sessionId);
     let previousMap = new Map(previousSnapshot.items.map((item) => [item.contextPath, item]));
+    let previousTitle = (await this.sessionService.findOne(user.id, sessionId)).title;
 
     if (includeSnapshot || parsedLastEventId >= 0) {
       this.writeSseEvent(res, nextEventIndex(), 'context_snapshot', previousSnapshot);
+      this.writeSseEvent(res, nextEventIndex(), 'session_title_updated', { title: previousTitle });
     }
 
     // Frontend container owns its own invoke state; do not replay retained invoke events on refresh.
@@ -430,6 +356,12 @@ export class SessionController {
           upsert: 'context_upsert',
           remove: 'context_remove',
         });
+
+        const latestTitle = (await this.sessionService.findOne(user.id, sessionId)).title;
+        if (latestTitle !== previousTitle) {
+          previousTitle = latestTitle;
+          this.writeSseEvent(res, nextEventIndex(), 'session_title_updated', { title: latestTitle });
+        }
 
         previousSnapshot = latestSnapshot;
         previousMap = latestMap;

@@ -49,6 +49,7 @@ export interface ToolContext {
   seq: number;
   toolCallId?: string;
   toolName?: string;
+  currentConnectedObjectId?: string;
   data: object;  // 内存态工具数据（执行期间读写）
 }
 

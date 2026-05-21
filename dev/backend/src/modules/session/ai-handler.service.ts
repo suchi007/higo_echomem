@@ -158,6 +158,15 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   private handlers = new Map<string, HandlerInstance>();
   private readonly contextStartReservations = new Set<string>();
 
+  private isSessionMemoryEngineSettingsEnabled(): boolean {
+    const raw = String(process.env.SESSION_MEMORY_ENGINE_SETTINGS_ENABLED || 'false').trim().toLowerCase();
+    return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+  }
+
+  private getGlobalMemoryEngineEndpoint(): string {
+    return String(process.env.GLOBAL_MEMORY_ENGINE_ENDPOINT || '').trim();
+  }
+
   private getReasoningContentFeedbackMode(): ReasoningContentFeedbackMode {
     const raw = String(process.env.AI_MODEL_REASONING_CONTENT_FEEDBACK || 'NONE').toUpperCase();
     if (raw === 'EMPTY' || raw === 'RAW') {
@@ -453,8 +462,20 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     const handlerKey = `${sessionId}:${contextPath}:${seq}`;
 
     try {
-      const memoryEngineConfig = await this.sessionMemoryEngineService.getConfig(sessionId);
-      const customMemoryEngineEnabled = Boolean(memoryEngineConfig.enabled && memoryEngineConfig.endpoint);
+      const globalMemoryEngineEndpoint = this.getGlobalMemoryEngineEndpoint();
+      const memoryEngineSettingsEnabled = this.isSessionMemoryEngineSettingsEnabled();
+      const sessionMemoryEngineConfig = memoryEngineSettingsEnabled
+        ? await this.sessionMemoryEngineService.getConfig(sessionId)
+        : { enabled: false, endpoint: '' };
+      const sessionMemoryEngineEnabled = Boolean(
+        memoryEngineSettingsEnabled
+        && sessionMemoryEngineConfig.enabled
+        && sessionMemoryEngineConfig.endpoint,
+      );
+      const memoryEngineEndpoint = sessionMemoryEngineEnabled
+        ? sessionMemoryEngineConfig.endpoint
+        : globalMemoryEngineEndpoint;
+      const customMemoryEngineEnabled = Boolean(memoryEngineEndpoint);
 
       // 构建初始消息历史
       let messages = await this.buildMessages(
@@ -484,7 +505,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           userContent,
           images,
           customMemoryEngineEnabled,
-          memoryEngineConfig.endpoint,
+          memoryEngineEndpoint,
         );
 
         // 获取可用工具（内建 + 当前 session 工具视图）

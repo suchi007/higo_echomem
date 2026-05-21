@@ -29,6 +29,7 @@ import { PaginationDto } from '../../common/dto/pagination.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { User } from '../auth/entities/user.entity';
 import { SessionOwnershipGuard } from './guards/session-ownership.guard';
+import { SessionMemoryEngineFeatureGuard } from './guards/session-memory-engine-feature.guard';
 import { EmbeddedToolInvocationHubService } from './tools';
 import { SessionMemoryEngineService } from './session-memory-engine.service';
 
@@ -46,7 +47,7 @@ export class SessionController {
 
   @Get(':sessionId/memory-engine')
   @ApiOperation({ summary: '获取会话自定义记忆引擎配置' })
-  @UseGuards(SessionOwnershipGuard)
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
   async getMemoryEngineConfig(
     @Param('sessionId') sessionId: string,
   ) {
@@ -55,7 +56,7 @@ export class SessionController {
 
   @Put(':sessionId/memory-engine')
   @ApiOperation({ summary: '更新会话自定义记忆引擎配置' })
-  @UseGuards(SessionOwnershipGuard)
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
   async updateMemoryEngineConfig(
     @CurrentUser() user: User,
     @Param('sessionId') sessionId: string,
@@ -66,7 +67,7 @@ export class SessionController {
 
   @Post(':sessionId/memory-engine/test')
   @ApiOperation({ summary: '测试会话自定义记忆引擎 endpoint' })
-  @UseGuards(SessionOwnershipGuard)
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
   async testMemoryEngineEndpoint(
     @CurrentUser() user: User,
     @Param('sessionId') sessionId: string,

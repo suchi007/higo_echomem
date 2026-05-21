@@ -59,6 +59,7 @@ interface RightSidebarProps {
   width?: number | string
   activeSessionId?: string
   activeTab: RightPanelTab
+  memoryEngineConfigEnabled?: boolean
   focus?: MessageFocus
   onTabChange: (tab: RightPanelTab) => void
   onClose?: () => void
@@ -70,6 +71,7 @@ function RightSidebar({
   width,
   activeSessionId,
   activeTab,
+  memoryEngineConfigEnabled = false,
   focus,
   onTabChange,
   onClose,
@@ -126,7 +128,9 @@ function RightSidebar({
       case 'objects':
         return <ConnectedObjectsPanel />
       case 'config':
-        return <SessionMemoryEnginePanel sessionId={activeSessionId} />
+        return memoryEngineConfigEnabled
+          ? <SessionMemoryEnginePanel sessionId={activeSessionId} />
+          : <UserPanel />
       default:
         return null
     }
@@ -145,7 +149,7 @@ function RightSidebar({
       case 'objects':
         return '连接对象'
       case 'config':
-        return '会话配置'
+        return memoryEngineConfigEnabled ? '会话配置' : '用户信息'
       default:
         return '工具面板'
     }
@@ -259,17 +263,19 @@ function RightSidebar({
               },
             }}
           />
-          <Tab
-            value="config"
-            icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
+          {memoryEngineConfigEnabled && (
+            <Tab
+              value="config"
+              icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
+              sx={{
+                minHeight: 48,
+                color: 'text.secondary',
+                '&.Mui-selected': {
+                  color: '#6750A4',
+                },
+              }}
+            />
+          )}
         </Tabs>
       )}
 

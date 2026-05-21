@@ -23,6 +23,14 @@ const LAYOUT_SAFETY_GAP = 40
 const LEVEL2_MIN_VIEWPORT_WIDTH =
   LEFT_SIDEBAR_WIDTH + RIGHT_SIDEBAR_LEVEL1_WIDTH + LEVEL2_CHAT_PANEL_WIDTH + LAYOUT_SAFETY_GAP
 
+const parseEnvBoolean = (value: unknown, defaultValue = false): boolean => {
+  if (value == null) {
+    return defaultValue
+  }
+  const normalized = String(value).trim().toLowerCase()
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on'
+}
+
 const HomeRoutes = memo(function HomeRoutes() {
   return (
     <Routes>
@@ -123,6 +131,10 @@ function HomePage() {
   const [sessionTitle, setSessionTitle] = useState<string>('新会话')
   const [activeContextPath, setActiveContextPath] = useState('/')
   const [selectedFocus, setSelectedFocus] = useState<MessageFocus | undefined>(undefined)
+  const memoryEngineConfigEnabled = parseEnvBoolean(
+    import.meta.env.VITE_SESSION_MEMORY_ENGINE_SETTINGS_ENABLED,
+    false,
+  )
 
   const rightSidebarOpen = rightSidebarMode !== 'closed'
   const leftSidebarOpen = leftSidebarUserOpen
@@ -167,6 +179,12 @@ function HomePage() {
     setSelectedFocus(undefined)
     setActiveContextPath('/')
   }, [activeSessionId])
+
+  useEffect(() => {
+    if (!memoryEngineConfigEnabled && rightPanelTab === 'config') {
+      setRightPanelTab('user')
+    }
+  }, [memoryEngineConfigEnabled, rightPanelTab])
 
   useEffect(() => {
     const handleContextStateChanged = (event: Event) => {
@@ -398,6 +416,7 @@ function HomePage() {
         width={rightSidebarWidth}
         activeSessionId={activeSessionId}
         activeTab={rightPanelTab}
+        memoryEngineConfigEnabled={memoryEngineConfigEnabled}
         focus={selectedFocus}
         onTabChange={handleRightPanelTabChange}
         onClose={handleCloseRightSidebar}

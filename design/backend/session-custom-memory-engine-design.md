@@ -10,7 +10,7 @@
 2. 配置中可开启当前 session 的自定义“记忆引擎”。
 3. 记忆引擎配置至少包含 `endpoint`，并提供“测试”按钮验证是否可用。
 4. 当某个 session 开启自定义记忆引擎后，模型请求中的 `summary/history` 不再由内置逻辑构造，而是交给该引擎加工；`system prompt`、工具定义、`context_environment`、当前用户消息、当前轮工具回应仍由系统构造。
-5. 发给记忆引擎的请求入参包含 `sessionId`、`seq/subSeq` 和 `request`（标准 `chat/completions` 请求体子集）；其中 `request.messages` 仅包含系统 prompt、上下文环境消息与本条用户消息，不传上一轮内容。
+5. 发给记忆引擎的请求入参包含 `sessionId`、`seq/subSeq` 和 `request`（标准 `chat/completions` 请求体子集）；其中 `request.messages` 至少包含系统 prompt、上下文环境消息与本条用户消息；若存在上一轮模型回复，则应在本条用户消息前携带最近一条 assistant 消息。
 6. 开启自定义记忆引擎后，该 session 不启用记忆压缩工具，且该工具对模型不可见。
 
 本设计只覆盖 session 级自定义记忆引擎，不扩展到用户级全局记忆策略。
@@ -373,7 +373,8 @@ POST /sessions/:sessionId/memory-engine/test
   - `system prompt`
   - `context_environment` 消息
   - 本条 `user_message`
-5. 传给外部记忆引擎的 `context_environment` 必须是“去压缩提示版”：
+5. 若存在上一轮模型回复，需附带最近一条 `assistant` 消息，位置在本条 `user_message` 之前。
+6. 传给外部记忆引擎的 `context_environment` 必须是“去压缩提示版”：
   - 不包含上下文压缩相关内容
   - 不包含 token 预算提示
   - 不包含 summary 截断锚点或记忆范围提示
@@ -437,7 +438,7 @@ POST /sessions/:sessionId/memory-engine/test
 4. 当前 `user_message`
 5. 当前轮 `tool_response_messages`
 
-其中对外部记忆引擎可见的是 `system prompt`、`context_environment` 和当前 `user_message`（通过 `request.messages`）；`tools/tool_response_messages` 仍由后端在外部引擎返回后再拼装到最终模型请求。
+其中对外部记忆引擎可见的是 `system prompt`、`context_environment`、当前 `user_message`，以及（若存在）最近一条上一轮 `assistant` 消息（通过 `request.messages`）；`tools/tool_response_messages` 仍由后端在外部引擎返回后再拼装到最终模型请求。
 
 其中 `context_environment` 采用“无压缩干扰”版本，不携带任何内置上下文压缩与记忆截断控制信息。
 
@@ -523,8 +524,8 @@ POST /sessions/:sessionId/memory-engine/test
 
 仅生成外部引擎的默认输入种子，而不是直接作为最终模型历史：
 
-1. 默认不传历史轮次消息，`request.messages` 仅放当前轮必要上下文
-2. `request.messages` 包含 `system prompt`、`context_environment` 与本条 `user_message`
+1. 默认不传完整历史轮次消息，`request.messages` 放当前轮必要上下文与最近一条上一轮 assistant 回复（若存在）
+2. `request.messages` 包含 `system prompt`、`context_environment`、本条 `user_message`，并在 `user_message` 前附带上一轮最近 assistant 消息（若存在）
 3. 外部记忆引擎如需历史，需自行通过外部存储恢复，不由本接口透传
 4. 这里的 `context_environment` 固定使用“去压缩提示版”。
 
@@ -635,15 +636,12 @@ POST /sessions/:sessionId/memory-engine/test
 
 ## 12.2 SSRF 风险
 
-由于该能力允许用户填入任意 endpoint，存在 SSRF 风险。
+本期先不纳入 SSRF 专项治理要求，不作为该设计的阻塞项。
 
-建议至少预留以下防护位：
+说明：
 
-1. 通过环境变量控制是否允许访问内网地址。
-2. 可选域名白名单。
-3. 记录每次外呼的 sessionId、endpoint、耗时、结果码。
-
-若当前产品部署在内网可信环境，可先按“允许但可审计”的策略落地；若面向公网，则该项必须在实现前补齐。
+1. 本文档当前版本仅约束功能链路与基础请求校验。
+2. SSRF 专项策略（如域名白名单、网段限制、外呼审计）延后到后续安全专题统一设计。
 
 ---
 
@@ -716,7 +714,7 @@ sequenceDiagram
    - `sessionId`
    - `seq/subSeq`
   - `request`（标准 `chat/completions` 子集）
-  - `request.messages` 仅包含：`system prompt`、`context_environment`（去压缩提示版）、当前用户消息
+  - `request.messages` 包含：`system prompt`、`context_environment`（去压缩提示版）、当前用户消息，以及（若存在）上一轮最近 assistant 消息
   - `meta.modelContextWindowTokens`（当前模型上下文窗口大小）
 6. 外部引擎返回加工后的请求后，系统会校验并将其实际发给模型。
 7. 启用后，内置记忆压缩工具对该 session 的模型不可见，且不会被启用。
@@ -730,3 +728,101 @@ sequenceDiagram
 2. 增加“调试查看加工前/加工后模型请求”的只读诊断面板。
 3. 增加按范围拉取更多历史的二级接口。
 4. 支持按 `context_path` 维度配置更细粒度的记忆引擎。
+
+---
+
+## 17. 实施计划（可执行）
+
+## 17.1 里程碑拆分
+
+### M1：后端配置能力落地
+
+目标：具备 session 级开关与 endpoint 管理能力。
+
+交付项：
+
+1. 新增 `session_memory_engines` 表迁移与实体。
+2. 提供 `GET/PUT /sessions/:sessionId/memory-engine`。
+3. 提供 `POST /sessions/:sessionId/memory-engine/test`。
+
+验收点：
+
+1. 同一用户可独立配置多个 session，互不影响。
+2. 启用态保存前必须有最近一次测试成功记录。
+
+### M2：模型请求改造接入
+
+目标：将自定义记忆引擎接入主对话链路。
+
+交付项：
+
+1. 新增 `SessionMemoryEngineService` 负责 `transform` 调用与结果校验。
+2. `AiHandlerService` 在每次模型调用前判断是否启用并走外部记忆引擎。
+3. `request.messages` 按本文约束组装：`system prompt` + 去压缩版 `context_environment` + （可选）上一轮最近 `assistant` + 当前 `user_message`。
+
+验收点：
+
+1. 启用时真实走外部 endpoint；未启用时保持原行为。
+2. 外部返回非法结构时抛 `SESSION_MEMORY_ENGINE_INVALID_RESPONSE`。
+
+### M3：工具可见性与压缩禁用
+
+目标：避免双路记忆冲突。
+
+交付项：
+
+1. 启用自定义记忆引擎后，从 `toolRegistry.getDefinitions(sessionId)` 过滤记忆压缩工具。
+2. 禁止该 session 的内置记忆压缩调度。
+
+验收点：
+
+1. 启用后模型不可见记忆压缩工具。
+2. 启用后不再产生新的内置压缩输出。
+
+### M4：前端配置面板落地
+
+目标：用户可在右侧栏完成配置与测试。
+
+交付项：
+
+1. 新增 `config` tab 与 `SessionConfigPanel`。
+2. 接入配置读取、保存、测试接口。
+3. 完成启用前测试校验与状态展示。
+
+## 17.2 回归脚本（已落地）
+
+为了稳定验证“下一轮 transform 请求携带上一轮 assistant 回复”，已提供一键脚本：
+
+- `dev/backend/test/test-server/verify-memory-plugin-prev-assistant.sh`
+
+执行方式：
+
+```bash
+cd /root/vscodeprj/higo2
+dev/backend/test/test-server/verify-memory-plugin-prev-assistant.sh
+```
+
+脚本通过标准：
+
+1. 第二轮 `seq=2` 的 transform 请求存在。
+2. `request.messages` 中包含 `assistant` 角色消息。
+3. 默认场景下可观测到 `assistant_preview=AlphaReply`。
+
+验收点：
+
+1. 表单校验完整。
+2. 成功/失败反馈可追踪。
+
+## 17.2 执行顺序
+
+1. 先做 M1（后端配置）保证数据闭环。
+2. 再做 M2（调用链接入）打通核心能力。
+3. 接着做 M3（工具过滤）消除冲突风险。
+4. 最后做 M4（前端面板）提供可视入口。
+
+## 17.3 本轮已实施
+
+1. 已收敛协议为标准 `chat/completions` 子集请求。
+2. 已明确 `context_environment` 使用去压缩提示版。
+3. 已加入 `meta.modelContextWindowTokens` 参数。
+4. 已将 SSRF 专项治理标记为后续安全专题（本期非阻塞）。

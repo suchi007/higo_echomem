@@ -297,6 +297,17 @@ export class SessionMessageContextService {
     return lines.join('\n');
   }
 
+  sanitizeContextEnvironmentPrompt(rawPrompt: string): string {
+    const markerPattern = /^\[CTX_[A-Z0-9_]+\]/;
+    const stripped = rawPrompt
+      .split('\n')
+      .filter((line) => !markerPattern.test(line.trim()))
+      .join('\n')
+      .trim();
+
+    return stripped;
+  }
+
   resolveRoundMissingStartPoint(msg: any): SeqSubSeqPoint {
     const seq = Number.isInteger(msg?.seq) ? Number(msg.seq) : -1;
     const sections = Array.isArray(msg?.sections) ? msg.sections : [];

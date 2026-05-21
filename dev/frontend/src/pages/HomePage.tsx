@@ -396,6 +396,7 @@ function HomePage() {
       <RightSidebar
         open={rightSidebarOpen}
         width={rightSidebarWidth}
+        activeSessionId={activeSessionId}
         activeTab={rightPanelTab}
         focus={selectedFocus}
         onTabChange={handleRightPanelTabChange}

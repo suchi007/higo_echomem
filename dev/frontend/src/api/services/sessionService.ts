@@ -12,6 +12,10 @@ import type {
   UpdateSessionRequest,
   SessionContextPathsResponse,
   SessionContextPathItem,
+  SessionMemoryEngineConfig,
+  UpdateSessionMemoryEngineRequest,
+  TestSessionMemoryEngineRequest,
+  TestSessionMemoryEngineResponse,
 } from '../types'
 
 /**
@@ -74,6 +78,33 @@ export function toggleFavorite(
  */
 export function getSessionContextPaths(sessionId: string): Promise<SessionContextPathsResponse> {
   return get<SessionContextPathsResponse>(`/sessions/${sessionId}/context-paths`)
+}
+
+/**
+ * 获取会话自定义记忆引擎配置
+ */
+export function getSessionMemoryEngineConfig(sessionId: string): Promise<SessionMemoryEngineConfig> {
+  return get<SessionMemoryEngineConfig>(`/sessions/${sessionId}/memory-engine`)
+}
+
+/**
+ * 更新会话自定义记忆引擎配置
+ */
+export function updateSessionMemoryEngineConfig(
+  sessionId: string,
+  data: UpdateSessionMemoryEngineRequest,
+): Promise<SessionMemoryEngineConfig> {
+  return put<SessionMemoryEngineConfig>(`/sessions/${sessionId}/memory-engine`, data)
+}
+
+/**
+ * 测试会话自定义记忆引擎 endpoint
+ */
+export function testSessionMemoryEngine(
+  sessionId: string,
+  data: TestSessionMemoryEngineRequest,
+): Promise<TestSessionMemoryEngineResponse> {
+  return post<TestSessionMemoryEngineResponse>(`/sessions/${sessionId}/memory-engine/test`, data)
 }
 
 interface SessionContextSnapshotEvent {

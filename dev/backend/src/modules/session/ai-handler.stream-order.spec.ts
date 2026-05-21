@@ -44,6 +44,7 @@ describe('AiHandlerService stream/order guards', () => {
       { accumulateCurrentToolCalls: jest.fn(), resolveToolCallsAfterStream: jest.fn().mockResolvedValue({ hasAnyToolCalls: false, toolCallsToExecute: [] }) } as any,
       { run: jest.fn().mockResolvedValue(undefined) } as any,
       { analyzeToolCallArgs: jest.fn(), shouldSkipAlreadyExecuted: jest.fn(() => false) } as any,
+      { getConfig: jest.fn().mockResolvedValue({ enabled: false, endpoint: '' }), transformRequest: jest.fn() } as any,
     );
   };
 

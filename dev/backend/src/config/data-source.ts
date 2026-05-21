@@ -29,6 +29,7 @@ import { AddSshEnvironmentLastCheckAt1745800000000 } from '../database/migration
 import { BackfillSshEnvironmentLastCheckAt1745810000000 } from '../database/migrations/1745810000000-BackfillSshEnvironmentLastCheckAt';
 import { AddConnectedObjects1745900000000 } from '../database/migrations/1745900000000-AddConnectedObjects';
 import { DropLegacySessionEmbedFields1746000000000 } from '../database/migrations/1746000000000-DropLegacySessionEmbedFields';
+import { AddSessionMemoryEngines1746100000000 } from '../database/migrations/1746100000000-AddSessionMemoryEngines';
 
 const dbType = process.env.DB_TYPE || 'sqlite';
 const sqliteDatabase = process.env.DB_DATABASE;
@@ -77,6 +78,7 @@ if (dbType === 'sqlite') {
       BackfillSshEnvironmentLastCheckAt1745810000000,
       AddConnectedObjects1745900000000,
       DropLegacySessionEmbedFields1746000000000,
+      AddSessionMemoryEngines1746100000000,
     ],
   };
 } else {
@@ -121,6 +123,7 @@ if (dbType === 'sqlite') {
       BackfillSshEnvironmentLastCheckAt1745810000000,
       AddConnectedObjects1745900000000,
       DropLegacySessionEmbedFields1746000000000,
+      AddSessionMemoryEngines1746100000000,
     ],
   };
 }

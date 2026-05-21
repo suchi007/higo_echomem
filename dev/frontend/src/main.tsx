@@ -25,6 +25,29 @@ function findHorizontalScrollableAncestor(target: EventTarget | null): HTMLEleme
   return null
 }
 
+function canScrollHorizontally(node: HTMLElement, deltaX: number): boolean {
+  const maxLeft = Math.max(0, node.scrollWidth - node.clientWidth)
+  if (maxLeft <= 0) {
+    return false
+  }
+
+  const tolerance = 0.5
+  if (deltaX > 0) {
+    return node.scrollLeft < maxLeft - tolerance
+  }
+
+  if (deltaX < 0) {
+    return node.scrollLeft > tolerance
+  }
+
+  return false
+}
+
+function isNearViewportHorizontalEdge(event: WheelEvent): boolean {
+  const edgeThreshold = 32
+  return event.clientX <= edgeThreshold || event.clientX >= window.innerWidth - edgeThreshold
+}
+
 function installGlobalHorizontalNavigationGuard() {
   let currentHistoryIndex = typeof window.history.state?.idx === 'number' ? window.history.state.idx : 0
 
@@ -45,22 +68,22 @@ function installGlobalHorizontalNavigationGuard() {
       return
     }
 
+    if (!isNearViewportHorizontalEdge(event)) {
+      return
+    }
+
     const scrollable = findHorizontalScrollableAncestor(event.target)
     if (!scrollable) {
       event.preventDefault()
       return
     }
 
-    const nextLeft = scrollable.scrollLeft + event.deltaX
-    const minLeft = 0
-    const maxLeft = Math.max(0, scrollable.scrollWidth - scrollable.clientWidth)
-    const clampedLeft = Math.min(maxLeft, Math.max(minLeft, nextLeft))
-
-    if (Math.abs(clampedLeft - scrollable.scrollLeft) > 0.5) {
-      scrollable.scrollLeft = clampedLeft
+    // Preserve native inertial horizontal scrolling when the target can still scroll.
+    // Only consume edge gestures that could be interpreted as browser history swipe.
+    if (canScrollHorizontally(scrollable, event.deltaX)) {
+      return
     }
 
-    // Always consume horizontal wheel so browser history swipe never fires.
     event.preventDefault()
   }
 

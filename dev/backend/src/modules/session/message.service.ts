@@ -269,6 +269,36 @@ export class MessageService implements OnModuleInit {
     return row?.userId;
   }
 
+  async getLatestAssistantContentMessage(
+    sessionId: string,
+    contextPath: string,
+    beforeSeq: number,
+  ): Promise<{ role: 'assistant'; content: string } | null> {
+    const section = await this.sectionRepository
+      .createQueryBuilder('section')
+      .select(['section.content'])
+      .where('section.sessionId = :sessionId', { sessionId })
+      .andWhere('section.contextPath = :contextPath', { contextPath })
+      .andWhere('section.parentSeq < :beforeSeq', { beforeSeq })
+      .andWhere('section.type = :type', { type: 'content' })
+      .andWhere('section.completed = :completed', { completed: true })
+      .andWhere('section.content IS NOT NULL')
+      .andWhere("section.content <> ''")
+      .orderBy('section.parentSeq', 'DESC')
+      .addOrderBy('section.subSeq', 'DESC')
+      .take(1)
+      .getOne();
+
+    if (!section?.content) {
+      return null;
+    }
+
+    return {
+      role: 'assistant',
+      content: section.content,
+    };
+  }
+
   async getLatestTargetSnapshot(
     sessionId: string,
     contextPath: string,

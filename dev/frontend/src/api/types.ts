@@ -294,6 +294,34 @@ export interface SessionContextPathsResponse {
   defaultContextPath: string
 }
 
+export interface SessionMemoryEngineConfig {
+  sessionId: string
+  enabled: boolean
+  endpoint: string
+  lastTestStatus: 'unknown' | 'success' | 'error'
+  lastTestMessage: string | null
+  lastTestedAt: string | null
+}
+
+export interface UpdateSessionMemoryEngineRequest {
+  enabled?: boolean
+  endpoint?: string
+}
+
+export interface TestSessionMemoryEngineRequest {
+  endpoint: string
+}
+
+export interface TestSessionMemoryEngineResponse {
+  ok: boolean
+  summary: string
+  latencyMs: number
+  engine?: {
+    name?: string
+    version?: string
+  }
+}
+
 // ==================== 连接对象 (Connected Object) ====================
 
 export interface ConnectedObject {

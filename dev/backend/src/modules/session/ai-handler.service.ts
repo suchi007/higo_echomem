@@ -42,11 +42,13 @@ import { AccessMappingService } from '../ssh/services/access-mapping.service';
 import { SshCapabilityMappingService } from '../ssh/services/ssh-capability-mapping.service';
 import { SshCapabilityExecutionAuthService } from '../ssh/services/ssh-capability-execution-auth.service';
 import { ConnectedObjectService } from '../connected-object/connected-object.service';
+import { SessionMemoryEngineService } from './session-memory-engine.service';
 
 /**
  * Section 类型
  */
 type SectionType = 'reasoning' | 'content' | 'tool';
+type ReasoningContentFeedbackMode = 'NONE' | 'EMPTY' | 'RAW';
 
 /**
  * SSE 事件类型
@@ -156,6 +158,37 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   private handlers = new Map<string, HandlerInstance>();
   private readonly contextStartReservations = new Set<string>();
 
+  private getReasoningContentFeedbackMode(): ReasoningContentFeedbackMode {
+    const raw = String(process.env.AI_MODEL_REASONING_CONTENT_FEEDBACK || 'NONE').toUpperCase();
+    if (raw === 'EMPTY' || raw === 'RAW') {
+      return raw;
+    }
+    return 'NONE';
+  }
+
+  private applyReasoningContentFeedback(messages: any[]): any[] {
+    const mode = this.getReasoningContentFeedbackMode();
+    if (mode === 'RAW') {
+      return messages;
+    }
+
+    return messages.map((message) => {
+      if (message?.role !== 'assistant') {
+        return message;
+      }
+
+      if (mode === 'EMPTY') {
+        return {
+          ...message,
+          reasoning_content: ' ',
+        };
+      }
+
+      const { reasoning_content, ...rest } = message;
+      return rest;
+    });
+  }
+
   constructor(
     private messageService: MessageService,
     private aiService: AiService,
@@ -180,6 +213,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     private readonly sessionTurnToolCallService: SessionTurnToolCallService,
     private readonly sessionTurnStreamRunnerService: SessionTurnStreamRunnerService,
     private readonly sessionToolCallArgsService: SessionToolCallArgsService,
+    private readonly sessionMemoryEngineService: SessionMemoryEngineService,
     private readonly accessMappingService?: AccessMappingService,
     private readonly sshCapabilityMappingService?: SshCapabilityMappingService,
     private readonly sshCapabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
@@ -419,6 +453,9 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     const handlerKey = `${sessionId}:${contextPath}:${seq}`;
 
     try {
+      const memoryEngineConfig = await this.sessionMemoryEngineService.getConfig(sessionId);
+      const customMemoryEngineEnabled = Boolean(memoryEngineConfig.enabled && memoryEngineConfig.endpoint);
+
       // 构建初始消息历史
       let messages = await this.buildMessages(
         sessionId,
@@ -440,19 +477,31 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           this.logger.log(`[AI Stream] Handler stopped by user, breaking main loop`);
           break;
         }
-        
+
+        const modelMessages = await this.buildModelMessagesForTurn(
+          handler,
+          messages,
+          userContent,
+          images,
+          customMemoryEngineEnabled,
+          memoryEngineConfig.endpoint,
+        );
+
         // 获取可用工具（内建 + 当前 session 工具视图）
-        const tools = this.toolRegistry.getDefinitions(sessionId);
+        let tools = this.toolRegistry.getDefinitions(sessionId);
+        if (customMemoryEngineEnabled) {
+          tools = this.toolPolicyService.filterToolsForCustomMemoryEngine(tools);
+        }
 
         // 调用 AI 服务
         const stream = await this.aiService.chatCompletionStream(
-          messages,
+          modelMessages,
           handler.abortController.signal,
           tools.length > 0 ? tools : undefined,
         );
 
         // 处理单轮流
-        const turnResult = await this.processSingleTurn(handler, stream, messages);
+        const turnResult = await this.processSingleTurn(handler, stream, modelMessages);
 
         if (turnResult.type === 'completed') {
           this.logger.log(`[AI Stream] Turn completed normally, no tool calls`);
@@ -477,7 +526,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
             this.logger.warn(`[appendToolResultsToMessages] Mismatch: ${turnResult.toolCalls.length} toolCalls but ${toolResults.length} results`);
           }
           messages = this.toolMessageAssemblerService.appendToolResultsToMessages(
-            messages,
+            modelMessages,
             turnResult.toolCalls,
             toolResults,
             turnResult.reasoningContent,
@@ -1262,6 +1311,82 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       clientContext,
       currentConnectedObjectId,
     );
+  }
+
+  private async buildModelMessagesForTurn(
+    handler: HandlerInstance,
+    currentMessages: any[],
+    userContent: string,
+    images: string[] | undefined,
+    customMemoryEngineEnabled: boolean,
+    endpoint: string,
+  ): Promise<any[]> {
+    if (!customMemoryEngineEnabled) {
+      return currentMessages;
+    }
+
+    const transformInput = await this.contextAssemblyService.buildMemoryEngineTransformInput(
+      handler.sessionId,
+      handler.contextPath,
+      handler.seq,
+      userContent,
+      images,
+      handler.clientContext,
+      handler.currentConnectedObjectId,
+    );
+
+    const currentUserSignature = JSON.stringify(transformInput.fixedMessages.currentUserMessage);
+    const currentUserIndex = (() => {
+      for (let i = currentMessages.length - 1; i >= 0; i--) {
+        if (JSON.stringify(currentMessages[i]) === currentUserSignature) {
+          return i;
+        }
+      }
+      return -1;
+    })();
+
+    const previousAssistantMessageInContext = [...currentMessages]
+      .reverse()
+      .find((message) => message?.role === 'assistant' && typeof message?.content === 'string' && message.content.trim())
+      ?? null;
+
+    const previousAssistantMessage = previousAssistantMessageInContext
+      ?? await this.messageService.getLatestAssistantContentMessage(
+        handler.sessionId,
+        handler.contextPath,
+        handler.seq,
+      );
+
+    const requestMessages = [
+      ...(transformInput.fixedMessages.systemMessage ? [transformInput.fixedMessages.systemMessage] : []),
+      ...(previousAssistantMessage ? [previousAssistantMessage] : []),
+      ...(transformInput.fixedMessages.contextEnvironmentMessage
+        ? [transformInput.fixedMessages.contextEnvironmentMessage]
+        : []),
+      transformInput.fixedMessages.currentUserMessage,
+    ];
+
+    const toolResponseMessages = currentUserIndex >= 0
+      ? currentMessages.slice(currentUserIndex + 1)
+      : [];
+
+    const transformed = await this.sessionMemoryEngineService.transformRequest({
+      sessionId: handler.sessionId,
+      contextPath: handler.contextPath,
+      anchor: {
+        seq: handler.seq,
+        subSeq: handler.buffer.currentSubSeq ?? 0,
+      },
+      endpoint,
+      requestMessages,
+      modelContextWindowTokens: transformInput.modelContextWindowTokens,
+      fixedAnchors: transformInput.fixedMessages,
+    });
+
+    return this.applyReasoningContentFeedback([
+      ...transformed.messages,
+      ...toolResponseMessages,
+    ]);
   }
 
   /**

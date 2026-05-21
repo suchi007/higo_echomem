@@ -4,6 +4,7 @@ import { SessionController } from './session.controller';
 import { MessageController } from './message.controller';
 import { CapabilityController } from './capability.controller';
 import { Session } from './entities/session.entity';
+import { SessionMemoryEngine } from './entities/session-memory-engine.entity';
 import { Message } from './entities/message.entity';
 import { Section } from './entities/section.entity';
 import { ToolContext } from './entities/tool-context.entity';
@@ -16,7 +17,14 @@ import { sessionModuleExports, sessionModuleProviders } from './providers';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Session, Message, Section, ToolContext, SshEnvironment]),
+    TypeOrmModule.forFeature([
+      Session,
+      SessionMemoryEngine,
+      Message,
+      Section,
+      ToolContext,
+      SshEnvironment,
+    ]),
     AiModule,
     SshModule,
     SettingsModule,

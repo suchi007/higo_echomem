@@ -5,6 +5,7 @@ import { SessionQueueService } from './session-queue.service';
 import { SessionSectionLifecycleService } from './session-section-lifecycle.service';
 import { SessionService } from './session.service';
 import { SessionStreamFinalizerService } from './session-stream-finalizer.service';
+import { SessionMemoryEngineService } from './session-memory-engine.service';
 import { SessionTitleService } from './session-title.service';
 import {
   ContextAssemblyService,
@@ -40,6 +41,7 @@ import { CapabilityGatewayService } from './capability-gateway.service';
 
 export const sessionCoreProviders = [
   SessionService,
+  SessionMemoryEngineService,
   MessageService,
   AiHandlerService,
   SessionQueueService,

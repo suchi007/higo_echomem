@@ -23,6 +23,12 @@ interface ClientContextPayload {
   location?: ClientContextLocation;
 }
 
+interface TransformFixedMessages {
+  systemMessage: any | null;
+  contextEnvironmentMessage: any | null;
+  currentUserMessage: any;
+}
+
 type ReasoningContentFeedbackMode = 'NONE' | 'EMPTY' | 'RAW';
 
 @Injectable()
@@ -244,6 +250,92 @@ export class ContextAssemblyService {
     ];
 
     return this.applyReasoningContentFeedback(assembledMessages);
+  }
+
+  async buildMemoryEngineTransformInput(
+    sessionId: string,
+    contextPath: string,
+    currentSeq: number,
+    userContent: string,
+    images?: string[],
+    clientContext?: ClientContextPayload,
+    currentConnectedObjectId?: string,
+  ): Promise<{
+    requestMessages: any[];
+    fixedMessages: TransformFixedMessages;
+    modelContextWindowTokens: number;
+  }> {
+    const fixedMessages = await this.buildTransformFixedMessages(
+      sessionId,
+      contextPath,
+      currentSeq,
+      userContent,
+      images,
+      clientContext,
+      currentConnectedObjectId,
+    );
+
+    const requestMessages = [
+      ...(fixedMessages.systemMessage ? [fixedMessages.systemMessage] : []),
+      ...(fixedMessages.contextEnvironmentMessage ? [fixedMessages.contextEnvironmentMessage] : []),
+      fixedMessages.currentUserMessage,
+    ];
+
+    return {
+      requestMessages,
+      fixedMessages,
+      modelContextWindowTokens: this.contextBudgetService.getModelWindow(),
+    };
+  }
+
+  private async buildTransformFixedMessages(
+    sessionId: string,
+    contextPath: string,
+    currentSeq: number,
+    userContent: string,
+    images?: string[],
+    clientContext?: ClientContextPayload,
+    currentConnectedObjectId?: string,
+  ): Promise<TransformFixedMessages> {
+    const sessionOwnerId = await this.messageService.getSessionOwnerId(sessionId);
+
+    let normalizedConnectedObjectId = '';
+    if (typeof currentConnectedObjectId === 'string') {
+      const trimmedConnectedObjectId = currentConnectedObjectId.trim();
+      if (trimmedConnectedObjectId) {
+        normalizedConnectedObjectId = trimmedConnectedObjectId;
+      }
+    }
+
+    const currentConnectedObjectOperationSummary = sessionOwnerId && normalizedConnectedObjectId
+      ? await this.connectedObjectService.getOperationSummary(sessionOwnerId, normalizedConnectedObjectId)
+      : undefined;
+
+    const systemMessage = await this.buildSystemMessage(sessionOwnerId);
+    const latestTargetSnapshot = await this.messageService.getLatestTargetSnapshot(sessionId, contextPath, currentSeq);
+    const rawContextPrompt = this.sessionMessageContextService.buildClientContextPrompt(
+      clientContext,
+      latestTargetSnapshot,
+      contextPath,
+      currentConnectedObjectId,
+      currentConnectedObjectOperationSummary,
+    );
+
+    const sanitizedContextPrompt = rawContextPrompt
+      ? this.sessionMessageContextService.sanitizeContextEnvironmentPrompt(rawContextPrompt)
+      : '';
+
+    const contextEnvironmentMessage = sanitizedContextPrompt
+      ? { role: 'user', content: sanitizedContextPrompt }
+      : null;
+
+    const currentUserMessage = this.sessionMessageContextService.toUserMessage(userContent, images || []);
+
+    return {
+      systemMessage,
+      contextEnvironmentMessage,
+      currentUserMessage,
+    };
   }
 
   private async buildSystemMessage(userId?: string): Promise<{ role: 'system'; content: string } | null> {

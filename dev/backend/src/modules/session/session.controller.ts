@@ -22,12 +22,15 @@ import { SessionService } from './session.service';
 import { AiHandlerService } from './ai-handler.service';
 import { MessageService, SessionContextPathItem } from './message.service';
 import { CreateSessionDto } from './dto/create-session.dto';
+import { TestSessionMemoryEngineDto } from './dto/test-session-memory-engine.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
+import { UpdateSessionMemoryEngineDto } from './dto/update-session-memory-engine.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { User } from '../auth/entities/user.entity';
 import { SessionOwnershipGuard } from './guards/session-ownership.guard';
 import { EmbeddedToolInvocationHubService } from './tools';
+import { SessionMemoryEngineService } from './session-memory-engine.service';
 
 @ApiTags('会话管理')
 @ApiBearerAuth()
@@ -35,10 +38,42 @@ import { EmbeddedToolInvocationHubService } from './tools';
 export class SessionController {
   constructor(
     private readonly sessionService: SessionService,
+    private readonly sessionMemoryEngineService: SessionMemoryEngineService,
     private readonly aiHandlerService: AiHandlerService,
     private readonly messageService: MessageService,
     private readonly embeddedToolInvocationHubService: EmbeddedToolInvocationHubService,
   ) {}
+
+  @Get(':sessionId/memory-engine')
+  @ApiOperation({ summary: '获取会话自定义记忆引擎配置' })
+  @UseGuards(SessionOwnershipGuard)
+  async getMemoryEngineConfig(
+    @Param('sessionId') sessionId: string,
+  ) {
+    return this.sessionMemoryEngineService.getConfig(sessionId);
+  }
+
+  @Put(':sessionId/memory-engine')
+  @ApiOperation({ summary: '更新会话自定义记忆引擎配置' })
+  @UseGuards(SessionOwnershipGuard)
+  async updateMemoryEngineConfig(
+    @CurrentUser() user: User,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: UpdateSessionMemoryEngineDto,
+  ) {
+    return this.sessionMemoryEngineService.updateConfig(sessionId, user.id, dto);
+  }
+
+  @Post(':sessionId/memory-engine/test')
+  @ApiOperation({ summary: '测试会话自定义记忆引擎 endpoint' })
+  @UseGuards(SessionOwnershipGuard)
+  async testMemoryEngineEndpoint(
+    @CurrentUser() user: User,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: TestSessionMemoryEngineDto,
+  ) {
+    return this.sessionMemoryEngineService.testEndpoint(sessionId, user.id, dto.endpoint);
+  }
 
   private parseContextPath(rawContextPath: string): string {
     try {

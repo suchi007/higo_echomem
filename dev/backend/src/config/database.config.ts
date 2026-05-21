@@ -16,6 +16,7 @@ import { AddMessageFocus1745200000000 } from '../database/migrations/17452000000
 import { AddSshCapabilityAuthBinding1745500000000 } from '../database/migrations/1745500000000-AddSshCapabilityAuthBinding';
 import { AddSshReconnectLifecycleFields1745600000000 } from '../database/migrations/1745600000000-AddSshReconnectLifecycleFields';
 import { AddSshEnvironmentLastActiveAt1745700000000 } from '../database/migrations/1745700000000-AddSshEnvironmentLastActiveAt';
+import { AddSessionMemoryEngines1746100000000 } from '../database/migrations/1746100000000-AddSessionMemoryEngines';
 
 const dbType = process.env.DB_TYPE || 'sqlite';
 const sqliteDatabase = process.env.DB_DATABASE;
@@ -35,7 +36,7 @@ const databaseConfig = registerAs('database', () => {
       synchronize: false,
       logging: true,
       entities: ['src/**/*.entity.ts'],
-      migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
+      migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000, AddSessionMemoryEngines1746100000000],
     };
   }
   
@@ -49,7 +50,7 @@ const databaseConfig = registerAs('database', () => {
     synchronize: false,
     logging: true,
     entities: ['src/**/*.entity.ts'],
-    migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
+    migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000, AddSessionMemoryEngines1746100000000],
   };
 });
 
@@ -60,7 +61,7 @@ const dataSourceConfig: any = dbType === 'sqlite' ? {
   synchronize: false,
   logging: true,
   entities: ['src/**/*.entity.ts'],
-  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
+  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000, AddSessionMemoryEngines1746100000000],
 } : {
   type: 'mysql',
   host: process.env.DB_HOST || 'localhost',
@@ -71,7 +72,7 @@ const dataSourceConfig: any = dbType === 'sqlite' ? {
   synchronize: false,
   logging: true,
   entities: ['src/**/*.entity.ts'],
-  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000],
+  migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000, AddSessionMemoryEngines1746100000000],
 };
 
 export const AppDataSource = new DataSource(dataSourceConfig);

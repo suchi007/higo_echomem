@@ -15,11 +15,17 @@ import {
   IconButton,
   Button,
   Divider,
+  TextField,
+  Alert,
+  CircularProgress,
+  Switch,
+  FormControlLabel,
 } from '@mui/material'
 import Person from '@mui/icons-material/Person'
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong'
 import AccountTree from '@mui/icons-material/AccountTree'
 import DeviceHub from '@mui/icons-material/DeviceHub'
+import SettingsSuggest from '@mui/icons-material/SettingsSuggest'
 import Close from '@mui/icons-material/Close'
 import Logout from '@mui/icons-material/Logout'
 import ExpandMore from '@mui/icons-material/ExpandMore'
@@ -28,6 +34,11 @@ import type { RightPanelTab } from '../types'
 import type { MessageFocus } from '../types/message'
 import type { SessionContextPathItem } from '../api'
 import { getConnectedObjects } from '../api'
+import {
+  getSessionMemoryEngineConfig,
+  updateSessionMemoryEngineConfig,
+  testSessionMemoryEngine,
+} from '../api'
 import type { ConnectedObject } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
@@ -46,6 +57,7 @@ interface SessionContextPanelState {
 interface RightSidebarProps {
   open: boolean
   width?: number | string
+  activeSessionId?: string
   activeTab: RightPanelTab
   focus?: MessageFocus
   onTabChange: (tab: RightPanelTab) => void
@@ -56,6 +68,7 @@ interface RightSidebarProps {
 function RightSidebar({
   open,
   width,
+  activeSessionId,
   activeTab,
   focus,
   onTabChange,
@@ -112,6 +125,8 @@ function RightSidebar({
         )
       case 'objects':
         return <ConnectedObjectsPanel />
+      case 'config':
+        return <SessionMemoryEnginePanel sessionId={activeSessionId} />
       default:
         return null
     }
@@ -129,6 +144,8 @@ function RightSidebar({
         return '上下文'
       case 'objects':
         return '连接对象'
+      case 'config':
+        return '会话配置'
       default:
         return '工具面板'
     }
@@ -242,6 +259,17 @@ function RightSidebar({
               },
             }}
           />
+          <Tab
+            value="config"
+            icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
         </Tabs>
       )}
 
@@ -285,6 +313,216 @@ function RightSidebar({
     >
       {drawerContent}
     </Drawer>
+  )
+}
+
+function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [enabled, setEnabled] = useState(false)
+  const [endpoint, setEndpoint] = useState('')
+  const [lastTestStatus, setLastTestStatus] = useState<'unknown' | 'success' | 'error'>('unknown')
+  const [lastTestMessage, setLastTestMessage] = useState<string | null>(null)
+  const [lastTestedAt, setLastTestedAt] = useState<string | null>(null)
+  const [errorText, setErrorText] = useState<string | null>(null)
+  const [successText, setSuccessText] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!sessionId) {
+      setEnabled(false)
+      setEndpoint('')
+      setLastTestStatus('unknown')
+      setLastTestMessage(null)
+      setLastTestedAt(null)
+      setErrorText(null)
+      setSuccessText(null)
+      return
+    }
+
+    let active = true
+    setLoading(true)
+    setErrorText(null)
+    setSuccessText(null)
+
+    getSessionMemoryEngineConfig(sessionId)
+      .then((config) => {
+        if (!active) return
+        setEnabled(Boolean(config.enabled))
+        setEndpoint(config.endpoint || '')
+        setLastTestStatus(config.lastTestStatus)
+        setLastTestMessage(config.lastTestMessage)
+        setLastTestedAt(config.lastTestedAt)
+      })
+      .catch((error: any) => {
+        if (!active) return
+        setErrorText(error?.message || '加载会话配置失败')
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [sessionId])
+
+  const handleTest = async () => {
+    if (!sessionId) {
+      return
+    }
+
+    const normalizedEndpoint = endpoint.trim()
+    if (!normalizedEndpoint) {
+      setErrorText('请先填写 endpoint 再测试')
+      setSuccessText(null)
+      return
+    }
+
+    setTesting(true)
+    setErrorText(null)
+    setSuccessText(null)
+    try {
+      const result = await testSessionMemoryEngine(sessionId, { endpoint: normalizedEndpoint })
+      setLastTestStatus(result.ok ? 'success' : 'error')
+      setLastTestMessage(result.summary)
+      setLastTestedAt(new Date().toISOString())
+      setSuccessText(`测试完成（${result.latencyMs}ms）`)
+    } catch (error: any) {
+      setLastTestStatus('error')
+      setErrorText(error?.message || '测试失败')
+      setSuccessText(null)
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const handleSave = async () => {
+    if (!sessionId) {
+      return
+    }
+
+    setSaving(true)
+    setErrorText(null)
+    setSuccessText(null)
+    try {
+      const next = await updateSessionMemoryEngineConfig(sessionId, {
+        enabled,
+        endpoint: endpoint.trim(),
+      })
+      setEnabled(Boolean(next.enabled))
+      setEndpoint(next.endpoint || '')
+      setLastTestStatus(next.lastTestStatus)
+      setLastTestMessage(next.lastTestMessage)
+      setLastTestedAt(next.lastTestedAt)
+      setSuccessText('配置已保存')
+    } catch (error: any) {
+      setErrorText(error?.message || '保存失败')
+      setSuccessText(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveDisabled = !sessionId || loading || saving || testing
+  const testDisabled = !sessionId || loading || saving || testing
+
+  const testStatusText =
+    lastTestStatus === 'success'
+      ? '最近测试：成功'
+      : lastTestStatus === 'error'
+        ? '最近测试：失败'
+        : '最近测试：未执行'
+
+  if (!sessionId) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        请选择一个会话后配置自定义记忆引擎。
+      </Typography>
+    )
+  }
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {loading && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <CircularProgress size={16} />
+          <Typography variant="body2" color="text.secondary">正在加载会话配置...</Typography>
+        </Box>
+      )}
+
+      {errorText && <Alert severity="error">{errorText}</Alert>}
+      {successText && <Alert severity="success">{successText}</Alert>}
+
+      <Paper
+        elevation={0}
+        sx={{
+          p: 2,
+          borderRadius: 2,
+          border: '1px solid',
+          borderColor: 'divider',
+          bgcolor: 'surface.main',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1.5,
+        }}
+      >
+        <FormControlLabel
+          control={(
+            <Switch
+              checked={enabled}
+              onChange={(_, checked) => setEnabled(checked)}
+              disabled={loading || saving || testing}
+            />
+          )}
+          label="启用自定义记忆引擎"
+        />
+
+        <TextField
+          label="Endpoint"
+          size="small"
+          value={endpoint}
+          onChange={(event) => setEndpoint(event.target.value)}
+          placeholder="https://memory.example.com/higo/session-engine"
+          fullWidth
+          disabled={loading || saving || testing}
+        />
+
+        <Typography variant="caption" color="text.secondary">
+          {testStatusText}
+          {lastTestedAt ? `，时间：${new Date(lastTestedAt).toLocaleString()}` : ''}
+        </Typography>
+
+        {lastTestMessage && (
+          <Typography variant="caption" color="text.secondary">
+            结果：{lastTestMessage}
+          </Typography>
+        )}
+
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button
+            variant="outlined"
+            onClick={handleTest}
+            disabled={testDisabled}
+            startIcon={testing ? <CircularProgress size={14} /> : undefined}
+            sx={{ textTransform: 'none' }}
+          >
+            测试 endpoint
+          </Button>
+          <Button
+            variant="contained"
+            onClick={handleSave}
+            disabled={saveDisabled}
+            startIcon={saving ? <CircularProgress size={14} /> : undefined}
+            sx={{ textTransform: 'none' }}
+          >
+            保存配置
+          </Button>
+        </Box>
+      </Paper>
+    </Box>
   )
 }
 

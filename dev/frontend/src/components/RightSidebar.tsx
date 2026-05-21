@@ -317,6 +317,8 @@ function RightSidebar({
 }
 
 function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
+  const guideDownloadHref = '/docs/session-memory-plugin-implementation-guide.md'
+  const sampleProjectDownloadHref = '/downloads/session-memory-plugin-sample.zip'
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -519,6 +521,48 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
             sx={{ textTransform: 'none' }}
           >
             保存配置
+          </Button>
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography variant="caption" color="text.secondary">
+            参考资料：
+          </Typography>
+          <Button
+            component="a"
+            href={guideDownloadHref}
+            download="session-memory-plugin-implementation-guide.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="text"
+            size="small"
+            sx={{
+              textTransform: 'none',
+              minWidth: 'auto',
+              px: 0,
+              py: 0,
+              fontSize: 12,
+            }}
+          >
+            实现指导书
+          </Button>
+          <Button
+            component="a"
+            href={sampleProjectDownloadHref}
+            download="session-memory-plugin-sample.zip"
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="text"
+            size="small"
+            sx={{
+              textTransform: 'none',
+              minWidth: 'auto',
+              px: 0,
+              py: 0,
+              fontSize: 12,
+            }}
+          >
+            样例插件项目
           </Button>
         </Box>
       </Paper>

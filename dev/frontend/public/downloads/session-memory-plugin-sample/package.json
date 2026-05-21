@@ -1,0 +1,13 @@
+{
+  "name": "session-memory-plugin-sample",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sample custom memory engine plugin for Higo session integration",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

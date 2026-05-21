@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   Collapse,
@@ -63,6 +63,7 @@ function RightSidebar({
   variant,
 }: RightSidebarProps) {
   const drawerWidth = width ?? DRAWER_WIDTH
+  const tabsRef = useRef<HTMLDivElement | null>(null)
   const [focusMaximized, setFocusMaximized] = useState(false)
   const [contextState, setContextState] = useState<SessionContextPanelState>({
     sessionId: undefined,
@@ -84,6 +85,9 @@ function RightSidebar({
       window.removeEventListener('session:contextStateChanged', handleContextStateChanged)
     }
   }, [])
+
+
+
 
   const handleSelectContextPath = (contextPath: string) => {
     window.dispatchEvent(
@@ -173,6 +177,7 @@ function RightSidebar({
       </Box>
       {!(activeTab === 'focus' && focusMaximized) && (
         <Tabs
+          ref={tabsRef}
           value={activeTab}
           onChange={(_, value) => onTabChange(value)}
           variant="scrollable"
@@ -190,13 +195,6 @@ function RightSidebar({
                 opacity: 0.3,
               },
             },
-            // 隐藏滚动条但保留滚动功能
-            '& .MuiTabs-scroller': {
-              scrollbarWidth: 'none',
-              '&::-webkit-scrollbar': {
-                display: 'none',
-              },
-            },
           }}
         >
           <Tab
@@ -212,6 +210,7 @@ function RightSidebar({
           />
           <Tab
             value="focus"
+            id="right-sidebar-tab-focus"
             icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
             sx={{
               minHeight: 48,
@@ -261,6 +260,8 @@ function RightSidebar({
     </Box>
   )
 
+
+
   return (
     <Drawer
       variant={variant || 'persistent'}
@@ -268,7 +269,9 @@ function RightSidebar({
       open={open}
       onClose={onClose}
       transitionDuration={{ enter: 160, exit: 120 }}
-      ModalProps={{ keepMounted: variant !== 'temporary' }}
+      ModalProps={{
+        keepMounted: variant !== 'temporary',
+      }}
       sx={{
         width: variant === 'persistent' && open ? drawerWidth : 0,
         flexShrink: 0,

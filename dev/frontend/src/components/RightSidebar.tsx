@@ -318,7 +318,7 @@ function RightSidebar({
 
 function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
   const guideDownloadHref = '/docs/session-memory-plugin-implementation-guide.md'
-  const sampleProjectDownloadHref = '/downloads/session-memory-plugin-sample.zip'
+  const sampleProjectDownloadHref = '/guide-assets/session-memory-plugin-sample.zip'
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)

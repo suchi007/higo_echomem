@@ -124,17 +124,7 @@
 
 上述情况会导致 Higo 返回 `SESSION_MEMORY_ENGINE_INVALID_RESPONSE` 或 `SESSION_MEMORY_ENGINE_TRANSFORM_FAILED`。
 
-## 6. 与 AI_MODEL_REASONING_CONTENT_FEEDBACK 的关系
-
-在自定义记忆引擎开启场景，Higo 会在插件返回后、发给模型前，按 `AI_MODEL_REASONING_CONTENT_FEEDBACK` 对 assistant 消息中的 `reasoning_content` 做统一处理：
-
-1. `RAW`：原样透传。
-2. `EMPTY`：保留字段但置空。
-3. `NONE`：移除字段。
-
-建议插件不要依赖该字段一定存在。
-
-## 7. 最小实现建议
+## 6. 最小实现建议
 
 一个最小可用插件可按下面步骤实现：
 
@@ -146,10 +136,3 @@
    3. 保证锚点与最后 user 约束。
    4. 返回标准结构。
 
-## 8. 本地联调
-
-你可以使用项目内置桩服务作为参考实现：
-
-1. 文件：`dev/backend/test/test-server/memory-plugin-stub.js`
-2. 启动后默认地址：`http://127.0.0.1:31030/`
-3. 可视化日志页：同地址 `GET /`

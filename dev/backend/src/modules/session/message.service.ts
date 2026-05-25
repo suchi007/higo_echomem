@@ -88,6 +88,50 @@ export interface AssemblyMessage {
   sections: Section[];
 }
 
+export interface MessageSeqAnchor {
+  seq: number;
+}
+
+export interface MessageSeqPageItem {
+  seq: number;
+  createdAt: string;
+  messageStatus: 'generating' | 'completed';
+  sectionCount?: number;
+  summarySectionCount?: number;
+  firstSubSeq?: number;
+  lastSubSeq?: number;
+}
+
+export interface MessageSeqPageResult {
+  items: MessageSeqPageItem[];
+  pageSize: number;
+  hasMoreOlder: boolean;
+  hasMoreNewer: boolean;
+  nextCursorOlder?: number;
+  nextCursorNewer?: number;
+  latestContextSeq: number;
+}
+
+export interface MessageSeqOutlineSection {
+  subSeq: number;
+  type: 'reasoning' | 'content' | 'tool';
+  completed: boolean;
+  hasSummary: boolean;
+  summaryRevision?: number;
+  summaryUpdatedAt?: string;
+  toolname?: string;
+  toolExecutionState?: 'wait' | 'running' | 'completed' | 'error';
+  contentLength?: number;
+}
+
+export interface MessageSeqOutlineResult {
+  seq: number;
+  createdAt: string;
+  messageStatus: 'generating' | 'completed';
+  hasSummary: boolean;
+  sections: MessageSeqOutlineSection[];
+}
+
 /**
  * 计算消息状态
  * 只要存在未闭合的 section，消息就是 generating 状态
@@ -895,6 +939,259 @@ export class MessageService implements OnModuleInit {
       previous: toAnchor(previous),
       next: toAnchor(next),
     };
+  }
+
+  async findAdjacentMessageSeqAnchors(
+    sessionId: string,
+    contextPath: string,
+    targetSeq: number,
+  ): Promise<{ previous?: MessageSeqAnchor; next?: MessageSeqAnchor }> {
+    const previous = await this.messageRepository
+      .createQueryBuilder('message')
+      .select(['message.seq AS seq'])
+      .where('message.sessionId = :sessionId', { sessionId })
+      .andWhere('message.contextPath = :contextPath', { contextPath })
+      .andWhere('message.seq < :targetSeq', { targetSeq })
+      .orderBy('message.seq', 'DESC')
+      .limit(1)
+      .getRawOne<{ seq?: string | number }>();
+
+    const next = await this.messageRepository
+      .createQueryBuilder('message')
+      .select(['message.seq AS seq'])
+      .where('message.sessionId = :sessionId', { sessionId })
+      .andWhere('message.contextPath = :contextPath', { contextPath })
+      .andWhere('message.seq > :targetSeq', { targetSeq })
+      .orderBy('message.seq', 'ASC')
+      .limit(1)
+      .getRawOne<{ seq?: string | number }>();
+
+    const toAnchor = (row?: { seq?: string | number }): MessageSeqAnchor | undefined => {
+      if (!row) {
+        return undefined;
+      }
+      const seq = Number(row.seq);
+      if (!Number.isInteger(seq)) {
+        return undefined;
+      }
+      return { seq };
+    };
+
+    return {
+      previous: toAnchor(previous),
+      next: toAnchor(next),
+    };
+  }
+
+  async listSeqPageByContext(
+    sessionId: string,
+    contextPath: string,
+    options: {
+      pageSize: number;
+      cursorBeforeSeq?: number;
+      cursorAfterSeq?: number;
+      includeStats?: boolean;
+    },
+  ): Promise<MessageSeqPageResult> {
+    const includeStats = options.includeStats !== false;
+    let query = this.messageRepository
+      .createQueryBuilder('message')
+      .where('message.sessionId = :sessionId', { sessionId })
+      .andWhere('message.contextPath = :contextPath', { contextPath });
+
+    let mode: 'latest' | 'before' | 'after' = 'latest';
+    if (options.cursorBeforeSeq !== undefined) {
+      mode = 'before';
+      query = query
+        .andWhere('message.seq < :cursorBeforeSeq', { cursorBeforeSeq: options.cursorBeforeSeq })
+        .orderBy('message.seq', 'DESC');
+    } else if (options.cursorAfterSeq !== undefined) {
+      mode = 'after';
+      query = query
+        .andWhere('message.seq > :cursorAfterSeq', { cursorAfterSeq: options.cursorAfterSeq })
+        .orderBy('message.seq', 'ASC');
+    } else {
+      query = query.orderBy('message.seq', 'DESC');
+    }
+
+    const rows = await query.take(options.pageSize + 1).getMany();
+    const hasDirectionalMore = rows.length > options.pageSize;
+    const pageRows = rows.slice(0, options.pageSize);
+    const orderedRows = mode === 'after' ? pageRows : pageRows.reverse();
+
+    const seqs = orderedRows.map((m) => m.seq);
+    let statsBySeq = new Map<number, {
+      sectionCount: number;
+      summarySectionCount: number;
+      firstSubSeq?: number;
+      lastSubSeq?: number;
+      status: 'generating' | 'completed';
+    }>();
+
+    if (seqs.length > 0 && includeStats) {
+      const sections = await this.sectionRepository
+        .createQueryBuilder('section')
+        .where('section.sessionId = :sessionId', { sessionId })
+        .andWhere('section.contextPath = :contextPath', { contextPath })
+        .andWhere('section.parentSeq IN (:...seqs)', { seqs })
+        .orderBy('section.parentSeq', 'ASC')
+        .addOrderBy('section.subSeq', 'ASC')
+        .getMany();
+
+      const grouped = new Map<number, Section[]>();
+      for (const section of sections) {
+        if (!grouped.has(section.parentSeq)) {
+          grouped.set(section.parentSeq, []);
+        }
+        grouped.get(section.parentSeq)!.push(section);
+      }
+
+      for (const seq of seqs) {
+        const seqSections = grouped.get(seq) || [];
+        const summarySectionCount = seqSections.filter((section) => this.hasSectionSummary(section)).length;
+        const firstSubSeq = seqSections.length > 0 ? seqSections[0].subSeq : undefined;
+        const lastSubSeq = seqSections.length > 0 ? seqSections[seqSections.length - 1].subSeq : undefined;
+        statsBySeq.set(seq, {
+          sectionCount: seqSections.length,
+          summarySectionCount,
+          firstSubSeq,
+          lastSubSeq,
+          status: computeMessageStatus(seqSections),
+        });
+      }
+    }
+
+    const items: MessageSeqPageItem[] = orderedRows.map((row) => {
+      const stats = statsBySeq.get(row.seq);
+      return {
+        seq: row.seq,
+        createdAt: row.createdAt.toISOString(),
+        messageStatus: stats?.status ?? 'generating',
+        sectionCount: stats?.sectionCount,
+        summarySectionCount: stats?.summarySectionCount,
+        firstSubSeq: stats?.firstSubSeq,
+        lastSubSeq: stats?.lastSubSeq,
+      };
+    });
+
+    const latestContextSeq = await this.getLatestSeqByContext(sessionId, contextPath);
+
+    let hasMoreOlder = false;
+    let hasMoreNewer = false;
+    if (mode === 'latest') {
+      hasMoreOlder = hasDirectionalMore;
+      hasMoreNewer = false;
+    } else if (mode === 'before') {
+      hasMoreOlder = hasDirectionalMore;
+      hasMoreNewer = true;
+    } else {
+      hasMoreNewer = hasDirectionalMore;
+      hasMoreOlder = items.length > 0;
+    }
+
+    const firstSeq = items.length > 0 ? items[0].seq : undefined;
+    const lastSeq = items.length > 0 ? items[items.length - 1].seq : undefined;
+
+    return {
+      items,
+      pageSize: options.pageSize,
+      hasMoreOlder,
+      hasMoreNewer,
+      nextCursorOlder: hasMoreOlder && firstSeq !== undefined ? firstSeq : undefined,
+      nextCursorNewer: hasMoreNewer && lastSeq !== undefined ? lastSeq : undefined,
+      latestContextSeq,
+    };
+  }
+
+  async getSeqOutline(
+    sessionId: string,
+    contextPath: string,
+    targetSeq: number,
+    options?: {
+      includeSummaryMeta?: boolean;
+      includeToolMeta?: boolean;
+    },
+  ): Promise<MessageSeqOutlineResult | null> {
+    const message = await this.messageRepository.findOne({
+      where: { sessionId, contextPath, seq: targetSeq },
+    });
+
+    if (!message) {
+      return null;
+    }
+
+    const sections = await this.sectionRepository
+      .createQueryBuilder('section')
+      .where('section.sessionId = :sessionId', { sessionId })
+      .andWhere('section.contextPath = :contextPath', { contextPath })
+      .andWhere('section.parentSeq = :targetSeq', { targetSeq })
+      .orderBy('section.subSeq', 'ASC')
+      .getMany();
+
+    const includeSummaryMeta = options?.includeSummaryMeta !== false;
+    const includeToolMeta = options?.includeToolMeta !== false;
+
+    const outlineSections: MessageSeqOutlineSection[] = sections.map((section) => {
+      const hasSummary = this.hasSectionSummary(section);
+      const isTool = section.type === 'tool';
+      return {
+        subSeq: section.subSeq,
+        type: section.type,
+        completed: section.completed,
+        hasSummary,
+        summaryRevision: includeSummaryMeta && hasSummary ? section.memoryRevision : undefined,
+        summaryUpdatedAt: includeSummaryMeta && section.memoryUpdatedAt
+          ? section.memoryUpdatedAt.toISOString()
+          : undefined,
+        toolname: includeToolMeta && isTool ? section.toolname || undefined : undefined,
+        toolExecutionState: includeToolMeta && isTool ? section.toolExecutionState || undefined : undefined,
+        contentLength: section.type === 'content' && section.content
+          ? section.content.length
+          : undefined,
+      };
+    });
+
+    return {
+      seq: message.seq,
+      createdAt: message.createdAt.toISOString(),
+      messageStatus: computeMessageStatus(sections),
+      hasSummary: outlineSections.some((section) => section.hasSummary),
+      sections: outlineSections,
+    };
+  }
+
+  private hasSectionSummary(section: Section): boolean {
+    if (typeof section.memorySummaryText === 'string' && section.memorySummaryText.trim() !== '') {
+      return true;
+    }
+
+    const viewStateSummary = this.readSummaryFieldFromJson(section.viewState);
+    if (viewStateSummary) {
+      return true;
+    }
+
+    const toolRspSummary = this.readSummaryFieldFromJson(section.toolrsp);
+    return Boolean(toolRspSummary);
+  }
+
+  private readSummaryFieldFromJson(raw?: string | null): string | undefined {
+    if (!raw || raw.trim() === '') {
+      return undefined;
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const summary = (parsed as Record<string, unknown>).summary;
+        if (typeof summary === 'string' && summary.trim() !== '') {
+          return summary;
+        }
+      }
+    } catch {
+      return undefined;
+    }
+
+    return undefined;
   }
 
   /**

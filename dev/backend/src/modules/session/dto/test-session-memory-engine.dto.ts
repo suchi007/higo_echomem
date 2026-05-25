@@ -8,6 +8,6 @@ export class TestSessionMemoryEngineDto {
   })
   @IsString()
   @MaxLength(1000)
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true, require_tld: false })
   endpoint: string;
 }

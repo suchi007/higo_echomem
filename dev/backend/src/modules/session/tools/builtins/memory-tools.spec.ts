@@ -71,6 +71,104 @@ describe('Memory tools', () => {
     await expect(result).rejects.toThrow('next=10.1');
   });
 
+  it('memory_query_section returns seq_page for structured memory navigation', async () => {
+    const mockService: any = {
+      listSeqPageByContext: jest.fn().mockResolvedValue({
+        items: [
+          { seq: 10, createdAt: '2026-05-22T10:00:00.000Z', messageStatus: 'completed', sectionCount: 2, summarySectionCount: 1 },
+          { seq: 11, createdAt: '2026-05-22T10:01:00.000Z', messageStatus: 'generating', sectionCount: 1, summarySectionCount: 0 },
+        ],
+        pageSize: 2,
+        hasMoreOlder: true,
+        hasMoreNewer: false,
+        nextCursorOlder: 10,
+        latestContextSeq: 11,
+      }),
+    };
+
+    setMemoryQueryMessageService(mockService);
+
+    const { result } = memoryQuerySectionExecutor(
+      { queryType: 'seq_page', pageSize: 2 },
+      { sessionId: 's1', contextPath: '/', seq: 12, data: {} },
+    );
+
+    const rsp = await result;
+    expect(rsp.success).toBe(true);
+    expect(rsp.queryType).toBe('seq_page');
+    expect(rsp.page.items[0].seq).toBe(10);
+    expect(mockService.listSeqPageByContext).toHaveBeenCalledWith(
+      's1',
+      '/',
+      expect.objectContaining({ pageSize: 2 }),
+    );
+  });
+
+  it('memory_query_section returns seq_outline and summary flags', async () => {
+    const mockService: any = {
+      getSeqOutline: jest.fn().mockResolvedValue({
+        seq: 12,
+        createdAt: '2026-05-22T10:02:00.000Z',
+        messageStatus: 'completed',
+        hasSummary: true,
+        sections: [
+          { subSeq: 1, type: 'content', completed: true, hasSummary: true, summaryRevision: 2 },
+          { subSeq: 2, type: 'tool', completed: true, hasSummary: false, toolname: 'memory_query_section' },
+        ],
+      }),
+    };
+
+    setMemoryQueryMessageService(mockService);
+
+    const { result } = memoryQuerySectionExecutor(
+      { queryType: 'seq_outline', targetSeq: 12 },
+      { sessionId: 's1', contextPath: '/', seq: 13, data: {} },
+    );
+
+    const rsp = await result;
+    expect(rsp.success).toBe(true);
+    expect(rsp.queryType).toBe('seq_outline');
+    expect(rsp.outline.seq).toBe(12);
+    expect(rsp.outline.sections).toHaveLength(2);
+  });
+
+  it('memory_query_section reports adjacent seq anchors when seq_outline target is missing', async () => {
+    const mockService: any = {
+      getSeqOutline: jest.fn().mockResolvedValue(null),
+      findAdjacentMessageSeqAnchors: jest.fn().mockResolvedValue({
+        previous: { seq: 11 },
+        next: { seq: 13 },
+      }),
+    };
+
+    setMemoryQueryMessageService(mockService);
+
+    const { result } = memoryQuerySectionExecutor(
+      { queryType: 'seq_outline', targetSeq: 12 },
+      { sessionId: 's1', contextPath: '/', seq: 13, data: {} },
+    );
+
+    await expect(result).rejects.toThrow('MEMORY_SEQ_NOT_FOUND');
+    await expect(result).rejects.toThrow('prev=11');
+    await expect(result).rejects.toThrow('next=13');
+  });
+
+  it('memory_query_section rejects conflicting seq_page cursors', async () => {
+    const mockService: any = {
+      listSeqPageByContext: jest.fn(),
+    };
+
+    setMemoryQueryMessageService(mockService);
+
+    const { result } = memoryQuerySectionExecutor(
+      { queryType: 'seq_page', cursorBeforeSeq: 10, cursorAfterSeq: 5 },
+      { sessionId: 's1', contextPath: '/', seq: 13, data: {} },
+    );
+
+    await expect(result).rejects.toThrow('MEMORY_INVALID_CURSOR');
+    expect(mockService.listSeqPageByContext).not.toHaveBeenCalled();
+  });
+
   it('memory_summarize_to_section keeps summary body out of TOOLRSP payload', async () => {
     const snapshots: any[] = [];
     const mockService: any = {
@@ -84,6 +182,11 @@ describe('Memory tools', () => {
             ],
           },
         ],
+      }),
+      getSection: jest.fn().mockResolvedValue({
+        parentSeq: 10,
+        subSeq: 1,
+        memoryRevision: 1,
       }),
       findNearestMemorySummaryBefore: jest.fn().mockResolvedValue([]),
       saveSectionMemorySummary: jest.fn().mockResolvedValue(undefined),
@@ -232,6 +335,11 @@ describe('Memory tools', () => {
             ],
           },
         ],
+      }),
+      getSection: jest.fn().mockResolvedValue({
+        parentSeq: 12,
+        subSeq: 2,
+        memoryRevision: 2,
       }),
       findNearestMemorySummaryBefore: jest.fn().mockResolvedValue([]),
       saveSectionMemorySummary: jest.fn().mockResolvedValue(undefined),

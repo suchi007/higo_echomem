@@ -129,12 +129,41 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
-function buildEnvPrefix(envVars: Record<string, string>): string {
+function powershellQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+type CommandStyle = 'posix' | 'cmd' | 'powershell';
+
+function detectCommandStyle(command: string): CommandStyle {
+  // Prefer explicit PowerShell markers when present.
+  if (/\$env:[A-Za-z_][A-Za-z0-9_]*/.test(command) || /\b(?:Get-ChildItem|Get-Item|Write-Host|Set-Item|Test-Path)\b/i.test(command)) {
+    return 'powershell';
+  }
+
+  // Classic cmd.exe patterns: %VAR% expansion or command connectors heavily used in cmd scripts.
+  if (/%[A-Za-z_][A-Za-z0-9_]*%/.test(command) || /\b(?:cmd(?:\.exe)?|set|dir)\b/i.test(command)) {
+    return 'cmd';
+  }
+
+  return 'posix';
+}
+
+function buildEnvPrefix(envVars: Record<string, string>, style: CommandStyle): string {
   const entries = Object.entries(envVars).filter(([, value]) => typeof value === 'string' && value.length > 0);
   if (entries.length === 0) {
     return '';
   }
-  // Use export so injected vars remain visible across compound commands like "cd ... && python ...".
+
+  if (style === 'cmd') {
+    return `${entries.map(([key, value]) => `set ${key}=${value}`).join(' && ')} && `;
+  }
+
+  if (style === 'powershell') {
+    return `${entries.map(([key, value]) => `$env:${key}=${powershellQuote(value)}`).join('; ')}; `;
+  }
+
+  // POSIX shells: exported vars remain visible across compound commands like "cd ... && python ...".
   return `export ${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')}; `;
 }
 
@@ -181,6 +210,7 @@ export const sshExecuteExecutor: ToolExecutor = (
   }
 
   const trimmedCommand = command.trim();
+  const commandStyle = detectCommandStyle(trimmedCommand);
 
   // 限制超时时间
   const effectiveTimeout = Math.min(Math.max(timeout, 1), 600);
@@ -317,7 +347,7 @@ export const sshExecuteExecutor: ToolExecutor = (
           commandToRun = `${buildEnvPrefix({
             HIGO_CAP_AUTH_KEY: capabilityContext.authKey,
             HIGO_CAP_PROPERTIES_FILE: capabilityMappingRef?.getCapabilityPropertiesFileEnvPath() || '~/.higo/sys/capabilities.properties',
-          })}${commandToRun}`;
+          }, commandStyle)}${commandToRun}`;
         } catch {
           // capability 注入失败时不阻断 ssh_execute 主路径
         }

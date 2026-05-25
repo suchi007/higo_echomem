@@ -1,12 +1,13 @@
 # Session Memory Plugin Sample
 
-This project is a reference implementation for Higo custom memory engine integration.
+Single-endpoint (`POST /`) reference plugin for Higo custom memory engine.
 
 ## Features
 
-- `POST /` handles both:
+- `POST /` handles:
   - `mode=probe`
   - `mode=transform`
+  - `mode=result`
 - `GET /healthz` health check
 - `GET /api/logs` request/response logs
 - `POST /api/logs/clear` clear logs
@@ -34,10 +35,10 @@ In the session config page:
 
 ## Contract Notes
 
-The plugin returns transformed messages while preserving required anchors:
+Transform must preserve required anchors:
 
 - `system`
 - context environment user message
 - current user message as the last user item
 
-If response shape is invalid, Higo will reject it with validation errors.
+Result callback (`mode=result`) is sent once per user round and contains `message.sections`.

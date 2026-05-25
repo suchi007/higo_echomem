@@ -5,7 +5,10 @@
  *
  * Features:
  * - HTTP server on port 31030 (default)
- * - POST /            : accepts mode=probe|transform
+ * - POST /probe       : probe endpoint
+ * - POST /transform   : transform endpoint
+ * - POST /result      : round result callback endpoint
+ * - POST /            : legacy mode=probe|transform|result
  * - GET  /healthz     : health check
  * - GET  /api/logs    : returns recent input/output logs
  * - POST /api/logs/clear : clears logs
@@ -96,11 +99,23 @@ function buildTransformMessages(inputMessages, body) {
   const contextEnv = firstContextEnvironmentMessage(messages);
   const currentUser = lastUserMessage(messages);
 
+  const sessionId = (body && body.session && body.session.sessionId)
+    || (body && body.sessionId)
+    || 'unknown';
+  const contextPath = (body && body.session && body.session.contextPath)
+    || (body && body.contextPath)
+    || '/';
+  const anchor = body && body.anchor
+    ? `${body.anchor.seq || 0}.${body.anchor.subSeq || 0}`
+    : (body && body.round && Number.isInteger(body.round.seq)
+      ? `${body.round.seq}.0`
+      : '0.0');
+
   const summaryText = [
     '[stub-memory] transformed by local test plugin.',
-    `sessionId=${body && body.sessionId ? body.sessionId : 'unknown'}`,
-    `contextPath=${body && body.contextPath ? body.contextPath : '/'}`,
-    `anchor=${body && body.anchor ? `${body.anchor.seq || 0}.${body.anchor.subSeq || 0}` : '0.0'}`,
+    `sessionId=${sessionId}`,
+    `contextPath=${contextPath}`,
+    `anchor=${anchor}`,
   ].join(' ');
 
   const result = [];
@@ -128,6 +143,76 @@ function buildTransformMessages(inputMessages, body) {
   }
 
   return result;
+}
+
+function getModeByPath(pathname, body) {
+  if (pathname === '/probe') {
+    return 'probe';
+  }
+  if (pathname === '/transform') {
+    return 'transform';
+  }
+  if (pathname === '/result') {
+    return 'result';
+  }
+  if (pathname === '/') {
+    return typeof body.mode === 'string' ? body.mode : 'unknown';
+  }
+  return 'unknown';
+}
+
+function handleProbe() {
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      summary: 'probe ok',
+      engine: {
+        name: 'memory-plugin-stub',
+        version: '2.0.0',
+      },
+    },
+  };
+}
+
+function handleTransform(body) {
+  const inputMessages = body && body.request ? body.request.messages : [];
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      result: {
+        request: {
+          messages: buildTransformMessages(inputMessages, body),
+        },
+        debug: {
+          source: 'memory-plugin-stub',
+          transformedAt: nowIso(),
+          inputCount: Array.isArray(inputMessages) ? inputMessages.length : 0,
+        },
+      },
+      summary: 'transform ok',
+    },
+  };
+}
+
+function handleResult(body) {
+  const roundId = (body && body.round && body.round.roundId)
+    || (body && body.roundId)
+    || 'unknown';
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      summary: 'result accepted',
+      ack: {
+        roundId,
+        stored: true,
+        memoryRevision: 'stub-r1',
+      },
+    },
+  };
 }
 
 function renderHtmlPage() {
@@ -409,7 +494,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method !== 'POST' || requestUrl.pathname !== '/') {
+  if (
+    req.method !== 'POST'
+    || !['/', '/probe', '/transform', '/result'].includes(requestUrl.pathname)
+  ) {
     sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
     return;
   }
@@ -422,35 +510,22 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const mode = typeof body.mode === 'string' ? body.mode : 'unknown';
+  const mode = getModeByPath(requestUrl.pathname, body);
   let statusCode = 200;
   let responsePayload;
 
   if (mode === 'probe') {
-    responsePayload = {
-      ok: true,
-      summary: 'probe ok',
-      engine: {
-        name: 'memory-plugin-stub',
-        version: '1.0.0',
-      },
-    };
+    const result = handleProbe(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
   } else if (mode === 'transform') {
-    const inputMessages = body && body.request ? body.request.messages : [];
-    responsePayload = {
-      ok: true,
-      result: {
-        request: {
-          messages: buildTransformMessages(inputMessages, body),
-        },
-        debug: {
-          source: 'memory-plugin-stub',
-          transformedAt: nowIso(),
-          inputCount: Array.isArray(inputMessages) ? inputMessages.length : 0,
-        },
-      },
-      summary: 'transform ok',
-    };
+    const result = handleTransform(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
+  } else if (mode === 'result') {
+    const result = handleResult(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
   } else {
     statusCode = 400;
     responsePayload = {

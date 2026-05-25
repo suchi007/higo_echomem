@@ -46,7 +46,7 @@ if [[ -z "$CSRF_TOKEN" ]]; then
 fi
 
 echo "[2/6] Create session and enable memory engine..."
-post_json "$BASE_URL/sessions" '{"title":"verify previous assistant in transform"}' "$WORK_DIR/create.json"
+post_json "$BASE_URL/sessions" '{"title":"verify no previous assistant in transform"}' "$WORK_DIR/create.json"
 SESSION_ID="$(json_get "$WORK_DIR/create.json" 'd.id')"
 
 curl -sS -X POST "$STUB_URL/api/logs/clear" >"$WORK_DIR/clear.json"
@@ -101,8 +101,8 @@ const file = process.argv[2];
 const sid = process.argv[3];
 const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
 const logs = Array.isArray(payload.logs) ? payload.logs : [];
-const transforms = logs.filter((l) => l?.mode === 'transform' && l?.request?.sessionId === sid);
-const seq2 = transforms.find((l) => Number(l?.request?.anchor?.seq) === 2);
+const transforms = logs.filter((l) => l?.mode === 'transform' && (l?.request?.session?.sessionId || l?.request?.sessionId) === sid);
+const seq2 = transforms.find((l) => Number(l?.request?.round?.seq ?? l?.request?.anchor?.seq) === 2);
 if (!seq2) {
   console.log(JSON.stringify({ ok: false, reason: 'seq2 transform not found' }));
   process.exit(0);
@@ -110,7 +110,7 @@ if (!seq2) {
 const messages = Array.isArray(seq2?.request?.request?.messages) ? seq2.request.request.messages : [];
 const assistant = messages.find((m) => m?.role === 'assistant' && typeof m?.content === 'string' && m.content.trim());
 console.log(JSON.stringify({
-  ok: Boolean(assistant),
+  ok: !assistant,
   roles: messages.map((m) => m?.role || 'unknown'),
   assistantPreview: assistant ? assistant.content.slice(0, 120) : '',
   messageCount: messages.length,
@@ -129,8 +129,8 @@ echo "seq2_roles=$ROLES"
 echo "assistant_preview=$PREVIEW"
 
 if [[ "$OK" != "true" ]]; then
-  echo "FAIL: second transform request does not include previous assistant response"
+  echo "FAIL: second transform request includes previous assistant response"
   exit 1
 fi
 
-echo "PASS: second transform request includes previous assistant response"
+echo "PASS: second transform request does not include previous assistant response"

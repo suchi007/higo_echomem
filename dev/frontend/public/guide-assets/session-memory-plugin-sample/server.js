@@ -82,11 +82,23 @@ function buildTransformMessages(inputMessages, body) {
   const contextEnv = firstContextEnvironmentMessage(messages);
   const currentUser = lastUserMessage(messages);
 
+  const sessionId = (body && body.session && body.session.sessionId)
+    || (body && body.sessionId)
+    || 'unknown';
+  const contextPath = (body && body.session && body.session.contextPath)
+    || (body && body.contextPath)
+    || '/';
+  const anchor = body && body.round && Number.isInteger(body.round.seq)
+    ? `${body.round.seq}.0`
+    : (body && body.anchor
+      ? `${body.anchor.seq || 0}.${body.anchor.subSeq || 0}`
+      : '0.0');
+
   const summaryText = [
     '[sample-memory] transformed by sample plugin.',
-    `sessionId=${body && body.sessionId ? body.sessionId : 'unknown'}`,
-    `contextPath=${body && body.contextPath ? body.contextPath : '/'}`,
-    `anchor=${body && body.anchor ? `${body.anchor.seq || 0}.${body.anchor.subSeq || 0}` : '0.0'}`,
+    `sessionId=${sessionId}`,
+    `contextPath=${contextPath}`,
+    `anchor=${anchor}`,
   ].join(' ');
 
   const result = [];
@@ -97,6 +109,57 @@ function buildTransformMessages(inputMessages, body) {
   if (!currentUser && messages.length > 0) result.push(messages[messages.length - 1]);
 
   return result;
+}
+
+function handleProbe() {
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      summary: 'probe ok',
+      engine: { name: 'sample-memory-plugin', version: '2.0.0' },
+    },
+  };
+}
+
+function handleTransform(body) {
+  const inputMessages = body && body.request ? body.request.messages : [];
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      result: {
+        request: {
+          messages: buildTransformMessages(inputMessages, body),
+        },
+        debug: {
+          source: 'sample-memory-plugin',
+          transformedAt: nowIso(),
+          inputCount: Array.isArray(inputMessages) ? inputMessages.length : 0,
+        },
+      },
+      summary: 'transform ok',
+    },
+  };
+}
+
+function handleResult(body) {
+  const roundId = (body && body.round && body.round.roundId)
+    || (body && body.roundId)
+    || 'unknown';
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      summary: 'result accepted',
+      ack: {
+        roundId,
+        stored: true,
+        memoryRevision: 'sample-r1',
+      },
+    },
+  };
 }
 
 function renderHtmlPage() {
@@ -126,7 +189,7 @@ function renderHtmlPage() {
     <div class="header">
       <div>
         <h2 style="margin:0">Sample Memory Plugin</h2>
-        <div style="color:#94a3b8;font-size:12px">Port ${PORT} | endpoint: POST /</div>
+        <div style="color:#94a3b8;font-size:12px">Port ${PORT} | endpoint: POST / | mode=probe/transform/result</div>
       </div>
       <div class="controls">
         <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:6px;">
@@ -258,27 +321,17 @@ const server = http.createServer(async (req, res) => {
   let responsePayload;
 
   if (mode === 'probe') {
-    responsePayload = {
-      ok: true,
-      summary: 'probe ok',
-      engine: { name: 'sample-memory-plugin', version: '1.0.0' },
-    };
+    const result = handleProbe();
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
   } else if (mode === 'transform') {
-    const inputMessages = body && body.request ? body.request.messages : [];
-    responsePayload = {
-      ok: true,
-      result: {
-        request: {
-          messages: buildTransformMessages(inputMessages, body),
-        },
-        debug: {
-          source: 'sample-memory-plugin',
-          transformedAt: nowIso(),
-          inputCount: Array.isArray(inputMessages) ? inputMessages.length : 0,
-        },
-      },
-      summary: 'transform ok',
-    };
+    const result = handleTransform(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
+  } else if (mode === 'result') {
+    const result = handleResult(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
   } else {
     statusCode = 400;
     responsePayload = {

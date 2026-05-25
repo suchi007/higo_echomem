@@ -497,6 +497,13 @@ start_frontend() {
     ensure_clean_env frontend
 
     ensure_working_dir
+    ensure_env_file
+
+    # 加载环境变量，确保前端编译时读取到会话配置开关等参数
+    export ENV_FILE_ABSPATH="$WORKING_DIR/.env"
+    set -a
+    source "$WORKING_DIR/.env"
+    set +a
 
     cd "$FRONTEND_DIR"
 

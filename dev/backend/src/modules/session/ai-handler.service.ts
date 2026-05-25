@@ -118,6 +118,14 @@ interface ClientContextPayload {
   location?: ClientContextLocation;
 }
 
+interface RoundMemoryTransformSnapshot {
+  applied: boolean;
+  summary?: string;
+  pluginContext?: Record<string, unknown> | null;
+  systemPrompt?: string;
+  contextEnvironment?: string;
+}
+
 /**
  * Handler 实例
  */
@@ -460,6 +468,14 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const { sessionId, seq, contextPath, buffer } = handler;
     const handlerKey = `${sessionId}:${contextPath}:${seq}`;
+    const roundId = `rnd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const roundStartedAt = new Date().toISOString();
+
+    let memoryEngineEndpoint = '';
+    let customMemoryEngineEnabled = false;
+    let roundStatus: 'completed' | 'aborted' | 'failed' = 'failed';
+    let roundErrorMessage: string | undefined;
+    let roundTransformSnapshot: RoundMemoryTransformSnapshot | undefined;
 
     try {
       const globalMemoryEngineEndpoint = this.getGlobalMemoryEngineEndpoint();
@@ -472,10 +488,10 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         && sessionMemoryEngineConfig.enabled
         && sessionMemoryEngineConfig.endpoint,
       );
-      const memoryEngineEndpoint = sessionMemoryEngineEnabled
+      memoryEngineEndpoint = sessionMemoryEngineEnabled
         ? sessionMemoryEngineConfig.endpoint
         : globalMemoryEngineEndpoint;
-      const customMemoryEngineEnabled = Boolean(memoryEngineEndpoint);
+      customMemoryEngineEnabled = Boolean(memoryEngineEndpoint);
 
       // 构建初始消息历史
       let messages = await this.buildMessages(
@@ -499,14 +515,23 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
           break;
         }
 
-        const modelMessages = await this.buildModelMessagesForTurn(
+        const modelMessageBuildResult = await this.buildModelMessagesForTurn(
           handler,
           messages,
           userContent,
           images,
           customMemoryEngineEnabled,
           memoryEngineEndpoint,
+          {
+            applyTransform: customMemoryEngineEnabled && turnCount === 0,
+            roundId,
+            roundStartedAt,
+          },
         );
+        const modelMessages = modelMessageBuildResult.messages;
+        if (modelMessageBuildResult.roundTransformSnapshot) {
+          roundTransformSnapshot = modelMessageBuildResult.roundTransformSnapshot;
+        }
 
         // 获取可用工具（内建 + 当前 session 工具视图）
         let tools = this.toolRegistry.getDefinitions(sessionId);
@@ -570,23 +595,44 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         handler,
         () => this.writeSection(handler),
       );
+      roundStatus = 'completed';
 
     } catch (error) {
       const processingError = error instanceof Error ? error : new Error(String(error));
+      roundErrorMessage = processingError.message;
       // 区分是用户主动停止导致的错误还是真正的错误
       if (handler.stopped && (processingError.message?.includes('abort') || processingError.message?.includes('Abort'))) {
         await this.sessionStreamFinalizerService.finalizeAbort(
           handler,
           () => this.writeSection(handler),
         );
+        roundStatus = 'aborted';
       } else {
         await this.sessionStreamFinalizerService.finalizeError(
           handler,
           processingError,
           () => this.writeSection(handler),
         );
+        roundStatus = 'failed';
       }
     } finally {
+      if (customMemoryEngineEnabled) {
+        await this.sessionMemoryEngineService.sendRoundResult({
+          sessionId,
+          contextPath,
+          seq,
+          endpoint: memoryEngineEndpoint,
+          roundId,
+          startedAt: roundStartedAt,
+          endedAt: new Date().toISOString(),
+          status: roundStatus,
+          finishReason: buffer.finishReason
+            || (roundStatus === 'failed' ? 'error' : roundStatus === 'aborted' ? 'abort' : 'stop'),
+          errorMessage: roundErrorMessage,
+          transform: roundTransformSnapshot,
+        });
+      }
+
       await this.sessionStreamFinalizerService.finalizeDone(handler, () => {
         this.handlers.delete(handlerKey);
       });
@@ -1341,9 +1387,14 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     images: string[] | undefined,
     customMemoryEngineEnabled: boolean,
     endpoint: string,
-  ): Promise<any[]> {
-    if (!customMemoryEngineEnabled) {
-      return currentMessages;
+    options: {
+      applyTransform: boolean;
+      roundId: string;
+      roundStartedAt: string;
+    },
+  ): Promise<{ messages: any[]; roundTransformSnapshot?: RoundMemoryTransformSnapshot }> {
+    if (!customMemoryEngineEnabled || !options.applyTransform) {
+      return { messages: currentMessages };
     }
 
     const transformInput = await this.contextAssemblyService.buildMemoryEngineTransformInput(
@@ -1366,21 +1417,8 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       return -1;
     })();
 
-    const previousAssistantMessageInContext = [...currentMessages]
-      .reverse()
-      .find((message) => message?.role === 'assistant' && typeof message?.content === 'string' && message.content.trim())
-      ?? null;
-
-    const previousAssistantMessage = previousAssistantMessageInContext
-      ?? await this.messageService.getLatestAssistantContentMessage(
-        handler.sessionId,
-        handler.contextPath,
-        handler.seq,
-      );
-
     const requestMessages = [
       ...(transformInput.fixedMessages.systemMessage ? [transformInput.fixedMessages.systemMessage] : []),
-      ...(previousAssistantMessage ? [previousAssistantMessage] : []),
       ...(transformInput.fixedMessages.contextEnvironmentMessage
         ? [transformInput.fixedMessages.contextEnvironmentMessage]
         : []),
@@ -1398,16 +1436,27 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         seq: handler.seq,
         subSeq: handler.buffer.currentSubSeq ?? 0,
       },
+      roundId: options.roundId,
+      roundStartedAt: options.roundStartedAt,
       endpoint,
       requestMessages,
       modelContextWindowTokens: transformInput.modelContextWindowTokens,
       fixedAnchors: transformInput.fixedMessages,
     });
 
-    return this.applyReasoningContentFeedback([
-      ...transformed.messages,
-      ...toolResponseMessages,
-    ]);
+    return {
+      messages: this.applyReasoningContentFeedback([
+        ...transformed.messages,
+        ...toolResponseMessages,
+      ]),
+      roundTransformSnapshot: {
+        applied: true,
+        summary: transformed.summary,
+        pluginContext: transformed.pluginContext ?? null,
+        systemPrompt: transformInput.fixedMessages.systemMessage?.content ?? '',
+        contextEnvironment: transformInput.fixedMessages.contextEnvironmentMessage?.content ?? '',
+      },
+    };
   }
 
   /**

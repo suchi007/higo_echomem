@@ -1,34 +1,32 @@
-# Session 自定义记忆引擎插件实现指导书
+# Session 自定义记忆引擎插件实现指导书（精简版）
 
-## 1. 目标
+## 1. 协议总览
 
-本文档用于指导你实现一个可对接 Higo Session 自定义记忆引擎的 HTTP 插件服务。
+使用单 endpoint，例如：`POST http://127.0.0.1:31030/`。
 
-对接完成后，Higo 在会话内会把模型请求发送到你的插件进行 `transform` 加工。
+通过 `mode` 分流三类请求：
 
-## 2. 接口约定
+1. `mode=probe`：连通性测试。
+2. `mode=transform`：加工首轮模型请求。
+3. `mode=result`：回传该 round 的最终结果。
 
-系统会向你配置的同一个 `endpoint` 发送 `POST` 请求，使用请求体字段 `mode` 区分两类调用：
+## 2. Probe
 
-1. `mode=probe`：测试连接可用性。
-2. `mode=transform`：加工本轮模型请求。
-
-建议插件统一使用 `Content-Type: application/json`。
-
-## 3. Probe（测试）
-
-### 3.1 请求示例
+请求：
 
 ```json
 {
   "mode": "probe",
-  "sessionId": "2bbf7820-76d9-40de-9217-6a0ca097996e",
-  "timestamp": "2026-05-21T06:00:00.000Z",
-  "source": "higo"
+  "protocolVersion": "2026-05-25",
+  "source": "higo",
+  "session": {
+    "sessionId": "2bbf7820-76d9-40de-9217-6a0ca097996e"
+  },
+  "timestamp": "2026-05-25T08:00:00.000Z"
 }
 ```
 
-### 3.2 响应示例
+响应：
 
 ```json
 {
@@ -41,98 +39,154 @@
 }
 ```
 
-其中：
+## 3. Transform
 
-1. `ok=true` 表示测试成功。
-2. `summary` 会显示在配置页面“最近测试结果”中。
-
-## 4. Transform（加工请求）
-
-### 4.1 请求示例
+请求（示例）：
 
 ```json
 {
   "mode": "transform",
-  "sessionId": "2bbf7820-76d9-40de-9217-6a0ca097996e",
-  "contextPath": "/",
-  "anchor": {
-    "seq": 2,
-    "subSeq": 0
+  "protocolVersion": "2026-05-25",
+  "source": "higo",
+  "session": {
+    "sessionId": "2bbf7820-76d9-40de-9217-6a0ca097996e",
+    "contextPath": "/",
+    "userId": "a6f28d74-0bb6-4be1-b138-80d88f2f2fd0"
+  },
+  "round": {
+    "roundId": "rnd_xxx",
+    "seq": 128,
+    "startedAt": "2026-05-25T12:00:00.000Z"
   },
   "request": {
     "messages": [
       { "role": "system", "content": "..." },
-      { "role": "assistant", "content": "上一轮模型回复（若存在）" },
-      { "role": "user", "content": "上下文环境信息..." },
-      { "role": "user", "content": "本轮用户消息" }
+      { "role": "user", "content": "context_environment（已净化）" },
+      { "role": "user", "content": "本轮用户输入" }
     ]
   },
   "meta": {
-    "modelContextWindowTokens": 128000,
-    "historyDefaultCount": 0,
-    "historySource": "none",
-    "requestKind": "user_turn",
-    "source": "higo"
+    "modelContextWindowTokens": 128000
   }
 }
 ```
 
-注意：`request.messages` 的顺序是固定语义，当前实现为：
-
-1. `system`
-2. `assistant`（上一轮回复，若存在）
-3. `user`（context environment）
-4. `user`（current user message）
-
-### 4.2 响应示例
+响应（示例）：
 
 ```json
 {
   "ok": true,
+  "summary": "transform ok",
   "result": {
     "request": {
       "messages": [
         { "role": "system", "content": "..." },
         { "role": "user", "content": "[memory] summary ..." },
-        { "role": "assistant", "content": "上一轮模型回复（可保留）" },
-        { "role": "user", "content": "上下文环境信息..." },
-        { "role": "user", "content": "本轮用户消息" }
+        { "role": "user", "content": "context_environment（已净化）" },
+        { "role": "user", "content": "本轮用户输入" }
       ]
     },
-    "debug": {
-      "source": "my-memory-plugin"
+    "pluginContext": {
+      "memoryRevision": "r1"
     }
-  },
-  "summary": "transform ok"
+  }
 }
 ```
 
-必须满足：
+硬约束：
 
 1. 返回 `ok=true`。
-2. `result.request` 必须是对象，且仅包含 `messages` 字段。
-3. `result.request.messages` 必须是数组。
-4. 必须保留 system/context-environment/current-user 三个锚点语义。
-5. 最后一条 `user` 必须是当前用户消息。
+2. `result.request` 仅允许 `messages` 字段。
+3. 必须保留 system / context_environment / current_user。
+4. 最后一条 `user` 必须是 current_user。
 
-## 5. 常见失败原因
+## 4. Result
 
-1. 返回结构不是 `result.request.messages`。
-2. 丢失当前用户消息。
-3. 最后一条 `user` 不是本轮用户消息。
-4. HTTP 非 2xx 或 `ok` 不为 `true`。
+请求（示例）：
 
-上述情况会导致 Higo 返回 `SESSION_MEMORY_ENGINE_INVALID_RESPONSE` 或 `SESSION_MEMORY_ENGINE_TRANSFORM_FAILED`。
+```json
+{
+  "mode": "result",
+  "protocolVersion": "2026-05-25",
+  "source": "higo",
+  "session": {
+    "sessionId": "2bbf7820-76d9-40de-9217-6a0ca097996e",
+    "contextPath": "/",
+    "userId": "a6f28d74-0bb6-4be1-b138-80d88f2f2fd0"
+  },
+  "round": {
+    "roundId": "rnd_xxx",
+    "seq": 128,
+    "status": "completed",
+    "finishReason": "stop",
+    "startedAt": "2026-05-25T12:00:00.000Z",
+    "endedAt": "2026-05-25T12:00:08.420Z"
+  },
+  "message": {
+    "seq": 128,
+    "usermsg": "帮我排查生产环境超时问题",
+    "systemPrompt": "...",
+    "contextEnvironment": "...",
+    "sections": []
+  },
+  "errors": []
+}
+```
 
-## 6. 最小实现建议
+`message.sections` 建议按以下最小结构理解：
 
-一个最小可用插件可按下面步骤实现：
+1. `type=content`：模型自然语言输出片段。
+2. `type=tool`：工具调用与工具响应记录。
 
-1. 提供 `POST endpoint`，解析 JSON。
-2. `mode=probe` 返回固定成功对象。
-3. `mode=transform`：
-   1. 读取 `request.messages`。
-   2. 注入一条你的 summary/user memory 消息。
-   3. 保证锚点与最后 user 约束。
-   4. 返回标准结构。
+`sections` 示例（含 content + tool）：
+
+```json
+[
+  {
+    "subSeq": 1,
+    "type": "content",
+    "content": "我先检查最近 5 分钟的错误日志。"
+  },
+  {
+    "subSeq": 2,
+    "type": "tool",
+    "toolname": "ssh_execute",
+    "toolCallId": "call_01",
+    "toolargs": "{\"command\":\"tail -n 200 /var/log/app.log\"}",
+    "toolrsp": "{\"success\":true,\"result\":\"...日志内容...\"}",
+    "toolExecutionState": "completed"
+  },
+  {
+    "subSeq": 3,
+    "type": "content",
+    "content": "根因是连接池耗尽，建议先扩容并调高超时。"
+  }
+]
+```
+
+说明：
+
+1. `subSeq` 表示消息内顺序，插件可据此还原执行链路。
+2. `toolargs/toolrsp` 为字符串化 JSON，便于透传与存储。
+3. 失败 round 中 `sections` 可能为空数组，插件应兼容。
+
+响应：
+
+```json
+{
+  "ok": true,
+  "summary": "result accepted",
+  "ack": {
+    "roundId": "rnd_xxx",
+    "stored": true
+  }
+}
+```
+
+## 5. 最小实现清单
+
+1. 提供一个 `POST /`。
+2. 按 `mode` 分支：`probe/transform/result`。
+3. `transform` 严格按 `result.request.messages` 返回。
+4. `result` 至少按 `roundId` 做幂等写入。
 

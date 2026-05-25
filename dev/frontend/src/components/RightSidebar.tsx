@@ -196,31 +196,76 @@ function RightSidebar({
           </IconButton>
         )}
       </Box>
-      {!(activeTab === 'focus' && focusMaximized) && (
-        <Tabs
-          ref={tabsRef}
-          value={activeTab}
-          onChange={(_, value) => onTabChange(value)}
-          variant="scrollable"
-          scrollButtons="auto"
-          allowScrollButtonsMobile
-          sx={{
-            borderBottom: 1,
-            borderColor: 'divider',
-            '& .MuiTabs-indicator': {
-              backgroundColor: '#6750A4',
+      <Tabs
+        ref={tabsRef}
+        value={activeTab}
+        onChange={(_, value) => onTabChange(value)}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        sx={{
+          borderBottom: 1,
+          borderColor: 'divider',
+          '& .MuiTabs-indicator': {
+            backgroundColor: '#6750A4',
+          },
+          '& .MuiTabs-scrollButtons': {
+            width: 32,
+            '&.Mui-disabled': {
+              opacity: 0.3,
             },
-            '& .MuiTabs-scrollButtons': {
-              width: 32,
-              '&.Mui-disabled': {
-                opacity: 0.3,
-              },
+          },
+        }}
+      >
+        <Tab
+          value="user"
+          icon={<Person sx={{ fontSize: 20 }} />}
+          sx={{
+            minHeight: 48,
+            color: 'text.secondary',
+            '&.Mui-selected': {
+              color: '#6750A4',
             },
           }}
-        >
+        />
+        <Tab
+          value="focus"
+          id="right-sidebar-tab-focus"
+          icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
+          sx={{
+            minHeight: 48,
+            color: 'text.secondary',
+            '&.Mui-selected': {
+              color: '#6750A4',
+            },
+          }}
+        />
+        <Tab
+          value="context"
+          icon={<AccountTree sx={{ fontSize: 20 }} />}
+          sx={{
+            minHeight: 48,
+            color: 'text.secondary',
+            '&.Mui-selected': {
+              color: '#6750A4',
+            },
+          }}
+        />
+        <Tab
+          value="objects"
+          icon={<DeviceHub sx={{ fontSize: 20 }} />}
+          sx={{
+            minHeight: 48,
+            color: 'text.secondary',
+            '&.Mui-selected': {
+              color: '#6750A4',
+            },
+          }}
+        />
+        {memoryEngineConfigEnabled && (
           <Tab
-            value="user"
-            icon={<Person sx={{ fontSize: 20 }} />}
+            value="config"
+            icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
             sx={{
               minHeight: 48,
               color: 'text.secondary',
@@ -229,55 +274,8 @@ function RightSidebar({
               },
             }}
           />
-          <Tab
-            value="focus"
-            id="right-sidebar-tab-focus"
-            icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          <Tab
-            value="context"
-            icon={<AccountTree sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          <Tab
-            value="objects"
-            icon={<DeviceHub sx={{ fontSize: 20 }} />}
-            sx={{
-              minHeight: 48,
-              color: 'text.secondary',
-              '&.Mui-selected': {
-                color: '#6750A4',
-              },
-            }}
-          />
-          {memoryEngineConfigEnabled && (
-            <Tab
-              value="config"
-              icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
-              sx={{
-                minHeight: 48,
-                color: 'text.secondary',
-                '&.Mui-selected': {
-                  color: '#6750A4',
-                },
-              }}
-            />
-          )}
-        </Tabs>
-      )}
+        )}
+      </Tabs>
 
       <Box
         sx={{

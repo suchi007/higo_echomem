@@ -820,6 +820,20 @@ export class MessageService implements OnModuleInit {
     });
   }
 
+  async getMessageBySeq(
+    sessionId: string,
+    contextPath: string,
+    seq: number,
+  ): Promise<Message | null> {
+    return this.messageRepository.findOne({
+      where: {
+        sessionId,
+        contextPath,
+        seq,
+      },
+    });
+  }
+
   async getSection(
     sessionId: string,
     contextPath: string,

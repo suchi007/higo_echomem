@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   SessionMemoryEngine,
   SessionMemoryEngineTestStatus,
 } from './entities/session-memory-engine.entity';
+import { MessageService } from './message.service';
 
 export interface SessionMemoryEngineView {
   sessionId: string;
@@ -17,9 +18,12 @@ export interface SessionMemoryEngineView {
 
 @Injectable()
 export class SessionMemoryEngineService {
+  private readonly logger = new Logger(SessionMemoryEngineService.name);
+
   constructor(
     @InjectRepository(SessionMemoryEngine)
     private readonly sessionMemoryEngineRepository: Repository<SessionMemoryEngine>,
+    private readonly messageService: MessageService,
   ) {}
 
   async getConfig(sessionId: string): Promise<SessionMemoryEngineView> {
@@ -104,46 +108,37 @@ export class SessionMemoryEngineService {
     let engine: { name?: string; version?: string } | undefined;
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
-
-      const response = await fetch(normalizedEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const probeTimestamp = new Date().toISOString();
+      const probe = await this.postJson(
+        normalizedEndpoint,
+        {
           mode: 'probe',
-          sessionId,
-          timestamp: new Date().toISOString(),
+          protocolVersion: '2026-05-25',
           source: 'higo',
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+          session: { sessionId },
+          timestamp: probeTimestamp,
+        },
+        3000,
+      );
 
-      const bodyText = await response.text();
-      let payload: any = null;
-      try {
-        payload = bodyText ? JSON.parse(bodyText) : null;
-      } catch {
-        payload = null;
-      }
-
-      ok = response.ok && payload?.ok === true;
-      if (ok) {
-        summary = typeof payload?.summary === 'string' && payload.summary.trim()
-          ? payload.summary.trim()
-          : 'probe ok';
-        if (payload?.engine && typeof payload.engine === 'object') {
-          engine = {
-            name: typeof payload.engine.name === 'string' ? payload.engine.name : undefined,
-            version: typeof payload.engine.version === 'string' ? payload.engine.version : undefined,
-          };
+      if (summary === 'probe failed') {
+        ok = probe.response.ok && probe.payload?.ok === true;
+        if (ok) {
+          summary = typeof probe.payload?.summary === 'string' && probe.payload.summary.trim()
+            ? probe.payload.summary.trim()
+            : 'probe ok';
+          if (probe.payload?.engine && typeof probe.payload.engine === 'object') {
+            engine = {
+              name: typeof probe.payload.engine.name === 'string' ? probe.payload.engine.name : undefined,
+              version: typeof probe.payload.engine.version === 'string' ? probe.payload.engine.version : undefined,
+            };
+          }
+        } else {
+          const reason = typeof probe.payload?.summary === 'string' && probe.payload.summary.trim()
+            ? probe.payload.summary.trim()
+            : `probe failed: status=${probe.response.status}`;
+          summary = reason;
         }
-      } else {
-        const reason = typeof payload?.summary === 'string' && payload.summary.trim()
-          ? payload.summary.trim()
-          : `probe failed: status=${response.status}`;
-        summary = reason;
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'probe request failed';
@@ -161,6 +156,8 @@ export class SessionMemoryEngineService {
     sessionId: string;
     contextPath: string;
     anchor: { seq: number; subSeq: number };
+    roundId: string;
+    roundStartedAt: string;
     endpoint: string;
     requestMessages: any[];
     modelContextWindowTokens: number;
@@ -169,57 +166,54 @@ export class SessionMemoryEngineService {
       contextEnvironmentMessage: any | null;
       currentUserMessage: any;
     };
-  }): Promise<{ messages: any[] }> {
+  }): Promise<{ messages: any[]; summary?: string; pluginContext?: Record<string, unknown> | null }> {
     const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
     if (!normalizedEndpoint) {
       throw new BadRequestException('SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY');
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    const transformPayload = {
+      mode: 'transform',
+      protocolVersion: '2026-05-25',
+      source: 'higo',
+      session: {
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+      },
+      round: {
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        startedAt: params.roundStartedAt,
+      },
+      request: {
+        messages: params.requestMessages,
+      },
+      meta: {
+        modelContextWindowTokens: params.modelContextWindowTokens,
+      },
+    };
 
-    let payload: any;
+    let payload: any = null;
     try {
-      const response = await fetch(normalizedEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode: 'transform',
-          sessionId: params.sessionId,
-          contextPath: params.contextPath,
-          anchor: params.anchor,
-          request: {
-            messages: params.requestMessages,
-          },
-          meta: {
-            modelContextWindowTokens: params.modelContextWindowTokens,
-            historyDefaultCount: 0,
-            historySource: 'none',
-            requestKind: 'user_turn',
-            source: 'higo',
-          },
-        }),
-      });
+      const transformResult = await this.postJson(
+        normalizedEndpoint,
+        transformPayload,
+        10000,
+      );
 
-      const text = await response.text();
-      try {
-        payload = text ? JSON.parse(text) : {};
-      } catch {
-        throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
-      }
-
-      if (!response.ok || payload?.ok !== true) {
-        const summary = typeof payload?.summary === 'string' ? payload.summary : `status=${response.status}`;
+      if (!transformResult.response.ok || transformResult.payload?.ok !== true) {
+        const summary = typeof transformResult.payload?.summary === 'string'
+          ? transformResult.payload.summary
+          : `status=${transformResult.response.status}`;
         throw new BadRequestException(`SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${summary}`);
       }
+
+      payload = transformResult.payload;
     } catch (error) {
       if (error instanceof BadRequestException) {
         throw error;
       }
       throw new BadRequestException(`SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${(error as Error)?.message || String(error)}`);
-    } finally {
-      clearTimeout(timeout);
     }
 
     const request = payload?.result?.request;
@@ -260,7 +254,125 @@ export class SessionMemoryEngineService {
       throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
     }
 
-    return { messages: transformedMessages };
+    return {
+      messages: transformedMessages,
+      summary: typeof payload?.summary === 'string' ? payload.summary : undefined,
+      pluginContext: payload?.result?.pluginContext && typeof payload.result.pluginContext === 'object'
+        ? payload.result.pluginContext as Record<string, unknown>
+        : null,
+    };
+  }
+
+  async sendRoundResult(params: {
+    sessionId: string;
+    contextPath: string;
+    seq: number;
+    endpoint: string;
+    roundId: string;
+    startedAt: string;
+    endedAt: string;
+    status: 'completed' | 'aborted' | 'failed';
+    finishReason: string;
+    errorMessage?: string;
+    transform?: {
+      applied: boolean;
+      summary?: string;
+      pluginContext?: Record<string, unknown> | null;
+      systemPrompt?: string;
+      contextEnvironment?: string;
+    };
+  }): Promise<void> {
+    const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
+    if (!normalizedEndpoint) {
+      return;
+    }
+
+    const message = await this.messageService.getMessageBySeq(
+      params.sessionId,
+      params.contextPath,
+      params.seq,
+    );
+    if (!message) {
+      this.logger.warn(
+        `[memory-engine-result] message not found for session=${params.sessionId} context=${params.contextPath} seq=${params.seq}, fallback to minimal payload`,
+      );
+    }
+
+    const sections = await this.messageService.getSections(
+      params.sessionId,
+      params.seq,
+      params.contextPath,
+    );
+
+    const userId = await this.messageService.getSessionOwnerId(params.sessionId);
+    const requestBody = {
+      mode: 'result',
+      protocolVersion: '2026-05-25',
+      source: 'higo',
+      session: {
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        ...(userId ? { userId } : {}),
+      },
+      round: {
+        roundId: params.roundId,
+        seq: params.seq,
+        status: params.status,
+        finishReason: params.finishReason,
+        startedAt: params.startedAt,
+        endedAt: params.endedAt,
+      },
+      transform: {
+        applied: Boolean(params.transform?.applied),
+        summary: params.transform?.summary,
+        pluginContext: params.transform?.pluginContext ?? null,
+      },
+      message: {
+        seq: message?.seq ?? params.seq,
+        usermsg: message?.usermsg ?? '',
+        systemPrompt: params.transform?.systemPrompt ?? '',
+        contextEnvironment: params.transform?.contextEnvironment ?? '',
+        sections: sections.map((section) => ({
+          subSeq: section.subSeq,
+          type: section.type,
+          reasoning: section.reasoning ?? null,
+          content: section.content ?? null,
+          toolname: section.toolname ?? null,
+          toolCallId: section.toolCallId ?? null,
+          toolargs: section.toolargs ?? null,
+          argsReady: section.argsReady,
+          toolrsp: section.toolrsp ?? null,
+          toolExecutionState: section.toolExecutionState ?? null,
+          error: section.error ?? null,
+        })),
+      },
+      errors: params.errorMessage
+        ? [{ code: 'ROUND_FAILED', message: params.errorMessage, at: params.endedAt }]
+        : [],
+    };
+
+    try {
+      const resultResponse = await this.postJson(
+        normalizedEndpoint,
+        requestBody,
+        5000,
+      );
+
+      if (!resultResponse.response.ok || resultResponse.payload?.ok !== true) {
+        const summary = typeof resultResponse.payload?.summary === 'string'
+          ? resultResponse.payload.summary
+          : `status=${resultResponse.response.status}`;
+        this.logger.warn(
+          `[memory-engine-result] callback failed session=${params.sessionId} seq=${params.seq}: ${summary}`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `[memory-engine-result] callback error session=${params.sessionId} seq=${params.seq}: ${
+          (error as Error)?.message || String(error)
+        }`,
+      );
+    }
   }
 
   private async persistTestResult(
@@ -291,6 +403,36 @@ export class SessionMemoryEngineService {
       return '';
     }
     return trimmed;
+  }
+
+  private async postJson(
+    url: string,
+    body: unknown,
+    timeoutMs: number,
+  ): Promise<{ response: Response; payload: any }> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      const text = await response.text();
+      let payload: any = null;
+      try {
+        payload = text ? JSON.parse(text) : null;
+      } catch {
+        payload = null;
+      }
+
+      return { response, payload };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private toView(entity: SessionMemoryEngine): SessionMemoryEngineView {

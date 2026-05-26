@@ -17,6 +17,7 @@ import DescriptionIcon from '@mui/icons-material/Description'
 import Fullscreen from '@mui/icons-material/Fullscreen'
 import FullscreenExit from '@mui/icons-material/FullscreenExit'
 import LanguageIcon from '@mui/icons-material/Language'
+import Refresh from '@mui/icons-material/Refresh'
 import type { PreviewEngine, PreviewMode } from '../../features/link-handler/types'
 import { LinkPreviewBody, getDefaultPreviewEngine } from './LinkPreviewBody'
 
@@ -34,6 +35,7 @@ interface FilePreviewDialogProps {
   activeEngine?: PreviewEngine
   reason?: string
   actionLabel?: string
+  onRefresh?: () => void
   onSwitchEngine?: (engine: PreviewEngine) => void
   onFocusResource?: () => void
   onClose: () => void
@@ -54,6 +56,7 @@ export function FilePreviewDialog({
   activeEngine,
   reason,
   actionLabel = '下载',
+  onRefresh,
   onSwitchEngine,
   onFocusResource,
   onClose,
@@ -175,6 +178,13 @@ export function FilePreviewDialog({
                   }}
                 />
               </Box>
+            </IconButton>
+          </Tooltip>
+        )}
+        {onRefresh && (
+          <Tooltip title="刷新">
+            <IconButton size="small" onClick={onRefresh} disabled={loading || downloadLoading}>
+              <Refresh fontSize="small" />
             </IconButton>
           </Tooltip>
         )}

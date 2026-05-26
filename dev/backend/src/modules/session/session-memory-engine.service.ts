@@ -33,9 +33,26 @@ interface MemoryQueryByEngineResult {
   nextCursor?: string | null;
 }
 
+type SessionMemoryEngineOperation = 'test' | 'transform' | 'result' | 'memory_query';
+
+export interface SessionMemoryEngineErrorLogView {
+  occurredAt: string;
+  operation: SessionMemoryEngineOperation;
+  endpoint: string;
+  message: string;
+  sessionId: string;
+  contextPath?: string;
+  roundId?: string;
+  seq?: number;
+  subSeq?: number;
+  statusCode?: number;
+}
+
 @Injectable()
 export class SessionMemoryEngineService {
   private readonly logger = new Logger(SessionMemoryEngineService.name);
+  private readonly recentErrorLogsBySession = new Map<string, SessionMemoryEngineErrorLogView[]>();
+  private static readonly MAX_ERROR_LOGS = 10;
 
   constructor(
     @InjectRepository(SessionMemoryEngine)
@@ -155,12 +172,25 @@ export class SessionMemoryEngineService {
             ? probe.payload.summary.trim()
             : `probe failed: status=${probe.response.status}`;
           summary = reason;
+          this.appendErrorLog({
+            operation: 'test',
+            endpoint: normalizedEndpoint,
+            message: reason,
+            sessionId,
+            statusCode: probe.response.status,
+          });
         }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'probe request failed';
       summary = `probe failed: ${message}`;
       ok = false;
+      this.appendErrorLog({
+        operation: 'test',
+        endpoint: normalizedEndpoint,
+        message: summary,
+        sessionId,
+      });
     }
 
     const latencyMs = Date.now() - startedAt;
@@ -222,6 +252,16 @@ export class SessionMemoryEngineService {
         const summary = typeof transformResult.payload?.summary === 'string'
           ? transformResult.payload.summary
           : `status=${transformResult.response.status}`;
+        this.appendErrorLog({
+          operation: 'transform',
+          endpoint: normalizedEndpoint,
+          message: `SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${summary}`,
+          sessionId: params.sessionId,
+          contextPath: params.contextPath,
+          roundId: params.roundId,
+          seq: params.anchor.seq,
+          statusCode: transformResult.response.status,
+        });
         throw new BadRequestException(`SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${summary}`);
       }
 
@@ -230,22 +270,52 @@ export class SessionMemoryEngineService {
       if (error instanceof BadRequestException) {
         throw error;
       }
+      this.appendErrorLog({
+        operation: 'transform',
+        endpoint: normalizedEndpoint,
+        message: `SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${(error as Error)?.message || String(error)}`,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+      });
       throw new BadRequestException(`SESSION_MEMORY_ENGINE_TRANSFORM_FAILED: ${(error as Error)?.message || String(error)}`);
     }
 
     const request = payload?.result?.request;
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'result.request must be an object',
+      });
     }
 
     const requestKeys = Object.keys(request);
     if (requestKeys.length !== 1 || requestKeys[0] !== 'messages') {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: `result.request keys invalid: [${requestKeys.join(', ')}]`,
+      });
     }
 
     const transformedMessages = request.messages;
     if (!Array.isArray(transformedMessages)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'result.request.messages must be an array',
+      });
     }
 
     const containsMessage = (target: any): boolean => {
@@ -257,18 +327,46 @@ export class SessionMemoryEngineService {
     };
 
     if (!containsMessage(params.fixedAnchors.systemMessage)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'fixed systemMessage anchor missing in transformed messages',
+      });
     }
     if (!containsMessage(params.fixedAnchors.contextEnvironmentMessage)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'fixed contextEnvironmentMessage anchor missing in transformed messages',
+      });
     }
     if (!containsMessage(params.fixedAnchors.currentUserMessage)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'fixed currentUserMessage anchor missing in transformed messages',
+      });
     }
 
     const lastUserMessage = [...transformedMessages].reverse().find((message) => message?.role === 'user');
     if (!lastUserMessage || JSON.stringify(lastUserMessage) !== JSON.stringify(params.fixedAnchors.currentUserMessage)) {
-      throw new BadRequestException('SESSION_MEMORY_ENGINE_INVALID_RESPONSE');
+      this.throwInvalidTransformResponse({
+        endpoint: normalizedEndpoint,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        reason: 'last user message does not match fixed currentUserMessage anchor',
+      });
     }
 
     return {
@@ -379,11 +477,30 @@ export class SessionMemoryEngineService {
         const summary = typeof resultResponse.payload?.summary === 'string'
           ? resultResponse.payload.summary
           : `status=${resultResponse.response.status}`;
+        this.appendErrorLog({
+          operation: 'result',
+          endpoint: normalizedEndpoint,
+          message: `callback failed: ${summary}`,
+          sessionId: params.sessionId,
+          contextPath: params.contextPath,
+          roundId: params.roundId,
+          seq: params.seq,
+          statusCode: resultResponse.response.status,
+        });
         this.logger.warn(
           `[memory-engine-result] callback failed session=${params.sessionId} seq=${params.seq}: ${summary}`,
         );
       }
     } catch (error) {
+      this.appendErrorLog({
+        operation: 'result',
+        endpoint: normalizedEndpoint,
+        message: `callback error: ${(error as Error)?.message || String(error)}`,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.seq,
+      });
       this.logger.warn(
         `[memory-engine-result] callback error session=${params.sessionId} seq=${params.seq}: ${
           (error as Error)?.message || String(error)
@@ -452,6 +569,15 @@ export class SessionMemoryEngineService {
       response = requestResult.response;
       payload = requestResult.payload;
     } catch (error) {
+      this.appendErrorLog({
+        operation: 'memory_query',
+        endpoint: normalizedEndpoint,
+        message: `MEMORY_ENGINE_QUERY_FAILED: ${(error as Error)?.message || String(error)}`,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        seq: params.seq,
+        subSeq: params.subSeq,
+      });
       throw new BadRequestException(
         `MEMORY_ENGINE_QUERY_FAILED: ${(error as Error)?.message || String(error)}`,
       );
@@ -461,10 +587,28 @@ export class SessionMemoryEngineService {
       const summary = typeof payload?.summary === 'string' && payload.summary.trim()
         ? payload.summary.trim()
         : `status=${response.status}`;
+      this.appendErrorLog({
+        operation: 'memory_query',
+        endpoint: normalizedEndpoint,
+        message: `MEMORY_ENGINE_QUERY_FAILED: ${summary}`,
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        seq: params.seq,
+        subSeq: params.subSeq,
+        statusCode: response.status,
+      });
       throw new BadRequestException(`MEMORY_ENGINE_QUERY_FAILED: ${summary}`);
     }
 
     return this.validateMemoryQueryResponse(payload, params.action);
+  }
+
+  getRecentErrorLogs(sessionId: string, limit = 10): SessionMemoryEngineErrorLogView[] {
+    const entries = this.recentErrorLogsBySession.get(sessionId) ?? [];
+    const normalizedLimit = Number.isFinite(limit) && limit > 0
+      ? Math.min(Math.floor(limit), SessionMemoryEngineService.MAX_ERROR_LOGS)
+      : SessionMemoryEngineService.MAX_ERROR_LOGS;
+    return entries.slice(0, normalizedLimit);
   }
 
   private async persistTestResult(
@@ -574,5 +718,56 @@ export class SessionMemoryEngineService {
       lastTestMessage: entity.lastTestMessage ?? null,
       lastTestedAt: entity.lastTestedAt ? entity.lastTestedAt.toISOString() : null,
     };
+  }
+
+  private appendErrorLog(entry: {
+    operation: SessionMemoryEngineOperation;
+    endpoint: string;
+    message: string;
+    sessionId: string;
+    contextPath?: string;
+    roundId?: string;
+    seq?: number;
+    subSeq?: number;
+    statusCode?: number;
+  }): void {
+    const normalizedEndpoint = this.normalizeEndpoint(entry.endpoint);
+    const next: SessionMemoryEngineErrorLogView = {
+      occurredAt: new Date().toISOString(),
+      operation: entry.operation,
+      endpoint: normalizedEndpoint,
+      message: entry.message,
+      sessionId: entry.sessionId,
+      ...(entry.contextPath ? { contextPath: entry.contextPath } : {}),
+      ...(entry.roundId ? { roundId: entry.roundId } : {}),
+      ...(typeof entry.seq === 'number' ? { seq: entry.seq } : {}),
+      ...(typeof entry.subSeq === 'number' ? { subSeq: entry.subSeq } : {}),
+      ...(typeof entry.statusCode === 'number' ? { statusCode: entry.statusCode } : {}),
+    };
+
+    const current = this.recentErrorLogsBySession.get(entry.sessionId) ?? [];
+    const updated = [next, ...current].slice(0, SessionMemoryEngineService.MAX_ERROR_LOGS);
+    this.recentErrorLogsBySession.set(entry.sessionId, updated);
+  }
+
+  private throwInvalidTransformResponse(params: {
+    endpoint: string;
+    sessionId: string;
+    contextPath: string;
+    roundId: string;
+    seq: number;
+    reason: string;
+  }): never {
+    const detail = `SESSION_MEMORY_ENGINE_INVALID_RESPONSE: ${params.reason}`;
+    this.appendErrorLog({
+      operation: 'transform',
+      endpoint: params.endpoint,
+      message: detail,
+      sessionId: params.sessionId,
+      contextPath: params.contextPath,
+      roundId: params.roundId,
+      seq: params.seq,
+    });
+    throw new BadRequestException(detail);
   }
 }

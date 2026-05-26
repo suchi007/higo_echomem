@@ -11,6 +11,7 @@ import {
 } from '@mui/material'
 import OpenInNew from '@mui/icons-material/OpenInNew'
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined'
+import Refresh from '@mui/icons-material/Refresh'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import CenterFocusWeak from '@mui/icons-material/CenterFocusWeak'
@@ -101,6 +102,7 @@ export function FocusPanel({
   const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<FocusPreviewState>(EMPTY_PREVIEW)
   const [metaExpanded, setMetaExpanded] = useState(false)
+  const [refreshNonce, setRefreshNonce] = useState(0)
 
   useEffect(() => {
     setMetaExpanded(false)
@@ -273,7 +275,7 @@ export function FocusPanel({
     return () => {
       cancelled = true
     }
-  }, [focus])
+  }, [focus, refreshNonce])
 
   if (!focus) {
     return (
@@ -321,13 +323,24 @@ export function FocusPanel({
           <Typography variant="subtitle1" sx={{ fontWeight: 600, wordBreak: 'break-word', flex: 1, minWidth: 0 }}>
             {focus.title || preview.title || '聚焦内容'}
           </Typography>
-          <IconButton
-            size="small"
-            onClick={() => setMetaExpanded((prev) => !prev)}
-            aria-label={metaExpanded ? '收起信息' : '展开信息'}
-          >
-            {metaExpanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
-          </IconButton>
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            <IconButton
+              size="small"
+              onClick={() => setRefreshNonce((prev) => prev + 1)}
+              aria-label="刷新聚焦预览"
+              title="刷新"
+              disabled={loading}
+            >
+              <Refresh fontSize="small" />
+            </IconButton>
+            <IconButton
+              size="small"
+              onClick={() => setMetaExpanded((prev) => !prev)}
+              aria-label={metaExpanded ? '收起信息' : '展开信息'}
+            >
+              {metaExpanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
+            </IconButton>
+          </Stack>
         </Box>
 
         <Collapse in={metaExpanded}>

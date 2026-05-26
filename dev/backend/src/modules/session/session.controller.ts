@@ -76,6 +76,20 @@ export class SessionController {
     return this.sessionMemoryEngineService.testEndpoint(sessionId, user.id, dto.endpoint);
   }
 
+  @Get(':sessionId/memory-engine/errors')
+  @ApiOperation({ summary: '获取会话自定义记忆引擎最近调用错误日志' })
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
+  async getMemoryEngineRecentErrors(
+    @Param('sessionId') sessionId: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    const parsedLimit = limitRaw ? Number(limitRaw) : undefined;
+    const limit = Number.isFinite(parsedLimit) ? Number(parsedLimit) : 10;
+    return {
+      items: this.sessionMemoryEngineService.getRecentErrorLogs(sessionId, limit),
+    };
+  }
+
   private parseContextPath(rawContextPath: string): string {
     try {
       const decoded = decodeURIComponent(rawContextPath);

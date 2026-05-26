@@ -109,6 +109,16 @@ function createHtmlPreviewObjectUrl(blob: Blob): string {
   return URL.createObjectURL(htmlBlob)
 }
 
+function appendRefreshStamp(urlText: string): string {
+  try {
+    const url = new URL(urlText)
+    url.searchParams.set('_higo_refresh', String(Date.now()))
+    return url.toString()
+  } catch {
+    return urlText
+  }
+}
+
 function buildFocusPrompt(title: string, resourceUri: string): string {
   return [
     '请聚焦到这个资源。',
@@ -379,6 +389,37 @@ export function useLinkHandler() {
     closeFileDialog()
   }, [closeFileDialog, fileDialog.actionUrl, fileDialog.blob, fileDialog.target])
 
+  const handleRefreshCurrent = useCallback(async () => {
+    if (!fileDialog.open) {
+      return
+    }
+
+    const resourceUri = fileDialog.resourceUri || fileDialog.actionUrl
+    if (!resourceUri) {
+      return
+    }
+
+    const parsed = classifyLink(resourceUri)
+    if (parsed?.kind === 'ssh-file') {
+      await handleSSHFileLink(resourceUri)
+      return
+    }
+
+    if (parsed?.kind === 'mapped-link') {
+      setFileDialog((prev) => ({
+        ...prev,
+        iframeUrl: appendRefreshStamp(parsed.url.toString()),
+      }))
+      return
+    }
+
+    setFileDialog((prev) => ({
+      ...prev,
+      iframeUrl: prev.iframeUrl ? appendRefreshStamp(prev.iframeUrl) : prev.iframeUrl,
+      objectUrl: prev.objectUrl,
+    }))
+  }, [fileDialog.actionUrl, fileDialog.open, fileDialog.resourceUri, handleSSHFileLink])
+
   const handleFocusCurrentResource = useCallback(() => {
     if (!fileDialog.open) {
       return
@@ -421,6 +462,7 @@ export function useLinkHandler() {
     closeFileDialog,
     handleSwitchPreviewEngine,
     handleDownloadCurrent,
+    handleRefreshCurrent,
     handleFocusCurrentResource,
     closeExternalDialog,
     confirmOpenExternalLink,
@@ -433,6 +475,7 @@ export function useLinkHandler() {
     closeFileDialog,
     handleSwitchPreviewEngine,
     handleDownloadCurrent,
+    handleRefreshCurrent,
     handleFocusCurrentResource,
     closeExternalDialog,
     confirmOpenExternalLink,

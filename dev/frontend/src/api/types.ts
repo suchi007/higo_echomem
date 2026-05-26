@@ -324,6 +324,23 @@ export interface TestSessionMemoryEngineResponse {
   }
 }
 
+export interface SessionMemoryEngineErrorLog {
+  occurredAt: string
+  operation: 'test' | 'transform' | 'result' | 'memory_query'
+  endpoint: string
+  message: string
+  sessionId: string
+  contextPath?: string
+  roundId?: string
+  seq?: number
+  subSeq?: number
+  statusCode?: number
+}
+
+export interface SessionMemoryEngineErrorLogsResponse {
+  items: SessionMemoryEngineErrorLog[]
+}
+
 // ==================== 连接对象 (Connected Object) ====================
 
 export interface ConnectedObject {

@@ -13,6 +13,7 @@ import type {
   SessionContextPathsResponse,
   SessionContextPathItem,
   SessionMemoryEngineConfig,
+  SessionMemoryEngineErrorLogsResponse,
   UpdateSessionMemoryEngineRequest,
   TestSessionMemoryEngineRequest,
   TestSessionMemoryEngineResponse,
@@ -105,6 +106,16 @@ export function testSessionMemoryEngine(
   data: TestSessionMemoryEngineRequest,
 ): Promise<TestSessionMemoryEngineResponse> {
   return post<TestSessionMemoryEngineResponse>(`/sessions/${sessionId}/memory-engine/test`, data)
+}
+
+/**
+ * 获取会话自定义记忆引擎最近调用错误日志
+ */
+export function getSessionMemoryEngineRecentErrors(
+  sessionId: string,
+  limit = 10,
+): Promise<SessionMemoryEngineErrorLogsResponse> {
+  return get<SessionMemoryEngineErrorLogsResponse>(`/sessions/${sessionId}/memory-engine/errors`, { limit })
 }
 
 interface SessionContextSnapshotEvent {

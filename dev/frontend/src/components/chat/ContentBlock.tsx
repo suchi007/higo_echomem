@@ -88,6 +88,7 @@ export const ContentBlock = memo(function ContentBlock({ content, isStreaming = 
     closeFileDialog,
     handleSwitchPreviewEngine,
     handleDownloadCurrent,
+    handleRefreshCurrent,
     handleFocusCurrentResource,
     closeExternalDialog,
     confirmOpenExternalLink,
@@ -763,6 +764,7 @@ export const ContentBlock = memo(function ContentBlock({ content, isStreaming = 
         activeEngine={fileDialog.activeEngine}
         reason={fileDialog.reason}
         actionLabel={fileDialog.actionLabel}
+        onRefresh={handleRefreshCurrent}
         onSwitchEngine={handleSwitchPreviewEngine}
         onFocusResource={handleFocusCurrentResource}
         onClose={closeFileDialog}

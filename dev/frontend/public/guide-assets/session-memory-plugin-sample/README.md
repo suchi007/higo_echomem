@@ -8,6 +8,7 @@ Single-endpoint (`POST /`) reference plugin for Higo custom memory engine.
   - `mode=probe`
   - `mode=transform`
   - `mode=result`
+  - `mode=memory_query` (`action=help/query`)
 - `GET /healthz` health check
 - `GET /api/logs` request/response logs
 - `POST /api/logs/clear` clear logs
@@ -42,3 +43,18 @@ Transform must preserve required anchors:
 - current user message as the last user item
 
 Result callback (`mode=result`) is sent once per user round and contains `message.sections`.
+
+Memory query tool callback (`mode=memory_query`) supports:
+
+- `action=help`: returns help information.
+- `action=query`: accepts engine-defined query object and returns engine-defined result.
+
+Notes:
+
+- `query` object schema is plugin-defined.
+- This sample returns fixed testing explanations for quick verification.
+
+Current testing behavior in this stub:
+
+- `action=help` returns a fixed testing explanation.
+- `action=query` also returns a fixed testing explanation (with echoed query payload for verification).

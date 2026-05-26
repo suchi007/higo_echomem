@@ -39,7 +39,6 @@ interface SshExecuteResult {
   exit_code: number;
   duration_ms: number;
   ssh_environment_id: string;
-  working_directory?: string;
 }
 
 /**
@@ -48,7 +47,6 @@ interface SshExecuteResult {
 interface SshToolContext {
   userId?: string;
   currentSshEnvId?: string;
-  currentPath?: string;
 }
 
 /**
@@ -134,6 +132,12 @@ function powershellQuote(value: string): string {
 }
 
 type CommandStyle = 'posix' | 'cmd' | 'powershell';
+type EnvBinding = {
+  value: string;
+  rawExpression?: boolean;
+};
+
+const commandStyleCache = new Map<string, CommandStyle>();
 
 function detectCommandStyle(command: string): CommandStyle {
   // Prefer explicit PowerShell markers when present.
@@ -149,22 +153,102 @@ function detectCommandStyle(command: string): CommandStyle {
   return 'posix';
 }
 
-function buildEnvPrefix(envVars: Record<string, string>, style: CommandStyle): string {
-  const entries = Object.entries(envVars).filter(([, value]) => typeof value === 'string' && value.length > 0);
+async function probeRemoteCommandStyle(connection: SSHConnection): Promise<CommandStyle> {
+  try {
+    const posixProbe = await connection.exec('uname -s', 5000);
+    if (posixProbe.code === 0 && /linux|darwin|bsd|unix|aix|sunos/i.test(posixProbe.stdout)) {
+      return 'posix';
+    }
+  } catch {
+    // ignore and continue probing
+  }
+
+  try {
+    const cmdProbe = await connection.exec('cmd /c ver', 5000);
+    if (/windows/i.test(`${cmdProbe.stdout}\n${cmdProbe.stderr}`)) {
+      return 'cmd';
+    }
+  } catch {
+    // ignore and continue probing
+  }
+
+  try {
+    const psProbe = await connection.exec('powershell -NoProfile -Command "$PSVersionTable.PSEdition"', 5000);
+    if (psProbe.code === 0 && /(desktop|core)/i.test(psProbe.stdout)) {
+      return 'powershell';
+    }
+  } catch {
+    // ignore and fall back
+  }
+
+  return 'posix';
+}
+
+async function resolveCommandStyle(
+  connection: SSHConnection,
+  envId: string,
+  hint: CommandStyle,
+): Promise<CommandStyle> {
+  if (hint !== 'posix') {
+    return hint;
+  }
+
+  const cached = commandStyleCache.get(envId);
+  if (cached) {
+    return cached;
+  }
+
+  const probed = await probeRemoteCommandStyle(connection);
+  commandStyleCache.set(envId, probed);
+  return probed;
+}
+
+function buildEnvPrefix(envVars: Record<string, string | EnvBinding>, style: CommandStyle): string {
+  const entries = Object.entries(envVars)
+    .map(([key, raw]) => {
+      if (typeof raw === 'string') {
+        return [key, { value: raw, rawExpression: false }] as const;
+      }
+
+      return [key, { value: raw.value, rawExpression: raw.rawExpression === true }] as const;
+    })
+    .filter(([, binding]) => typeof binding.value === 'string' && binding.value.length > 0);
   if (entries.length === 0) {
     return '';
   }
 
   if (style === 'cmd') {
-    return `${entries.map(([key, value]) => `set ${key}=${value}`).join(' && ')} && `;
+    return `${entries.map(([key, binding]) => `set ${key}=${binding.value}`).join(' && ')} && `;
   }
 
   if (style === 'powershell') {
-    return `${entries.map(([key, value]) => `$env:${key}=${powershellQuote(value)}`).join('; ')}; `;
+    return `${entries
+      .map(([key, binding]) => (binding.rawExpression ? `$env:${key}=${binding.value}` : `$env:${key}=${powershellQuote(binding.value)}`))
+      .join('; ')}; `;
   }
 
   // POSIX shells: exported vars remain visible across compound commands like "cd ... && python ...".
-  return `export ${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')}; `;
+  return `export ${entries.map(([key, binding]) => `${key}=${shellQuote(binding.value)}`).join(' ')}; `;
+}
+
+function buildCapabilityPropertiesFileBinding(style: CommandStyle): string | EnvBinding {
+  if (style === 'cmd') {
+    return {
+      // cmd expands %USERPROFILE% at assignment time.
+      value: '%USERPROFILE%\\.higo\\sys\\capabilities.properties',
+      rawExpression: true,
+    };
+  }
+
+  if (style === 'powershell') {
+    return {
+      // PowerShell expression keeps Windows home path portable across users.
+      value: `(Join-Path $env:USERPROFILE '.higo\\sys\\capabilities.properties')`,
+      rawExpression: true,
+    };
+  }
+
+  return '~/.higo/sys/capabilities.properties';
 }
 
 /**
@@ -210,7 +294,7 @@ export const sshExecuteExecutor: ToolExecutor = (
   }
 
   const trimmedCommand = command.trim();
-  const commandStyle = detectCommandStyle(trimmedCommand);
+  const commandStyleHint = detectCommandStyle(trimmedCommand);
 
   // 限制超时时间
   const effectiveTimeout = Math.min(Math.max(timeout, 1), 600);
@@ -237,21 +321,6 @@ export const sshExecuteExecutor: ToolExecutor = (
     head: normalizeLineCount(stderr_lines?.head, 40, 'stderr_lines.head'),
     tail: normalizeLineCount(stderr_lines?.tail, 80, 'stderr_lines.tail'),
   };
-
-  // 构建带工作目录前缀的命令
-  const workingDir = data.currentPath;
-  let fullCommand: string;
-
-  if (workingDir && workingDir !== '~') {
-    // 需要切换目录
-    if (workingDir.includes(' ')) {
-      fullCommand = `cd "${workingDir}" && ${trimmedCommand}`;
-    } else {
-      fullCommand = `cd ${workingDir} && ${trimmedCommand}`;
-    }
-  } else {
-    fullCommand = trimmedCommand;
-  }
 
   const startTime = Date.now();
 
@@ -324,7 +393,8 @@ export const sshExecuteExecutor: ToolExecutor = (
     try {
       // 获取连接
       connectionRef = await connectionPoolRef.getConnection(envId, userId);
-      let commandToRun = fullCommand;
+      const commandStyle = await resolveCommandStyle(connectionRef, envId, commandStyleHint);
+      let commandToRun = trimmedCommand;
       if (capabilityExecutionAuthRef) {
         try {
           const capabilityContext = await capabilityExecutionAuthRef.issueExecutionAuthContext({
@@ -346,7 +416,7 @@ export const sshExecuteExecutor: ToolExecutor = (
           }
           commandToRun = `${buildEnvPrefix({
             HIGO_CAP_AUTH_KEY: capabilityContext.authKey,
-            HIGO_CAP_PROPERTIES_FILE: capabilityMappingRef?.getCapabilityPropertiesFileEnvPath() || '~/.higo/sys/capabilities.properties',
+            HIGO_CAP_PROPERTIES_FILE: buildCapabilityPropertiesFileBinding(commandStyle),
           }, commandStyle)}${commandToRun}`;
         } catch {
           // capability 注入失败时不阻断 ssh_execute 主路径
@@ -383,7 +453,6 @@ export const sshExecuteExecutor: ToolExecutor = (
         exit_code: result.code,
         duration_ms: duration,
         ssh_environment_id: envId,
-        working_directory: workingDir,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

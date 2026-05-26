@@ -26,7 +26,6 @@ interface SshCurrentConnectedResult {
   status: 'connected';
   connected: true;
   ssh_environment_id: string;
-  current_path?: string;
   message: string;
 }
 
@@ -40,7 +39,6 @@ type SshCurrentResult = SshCurrentNoEnvResult | SshCurrentDisconnectedResult | S
  */
 interface SshToolContext {
   currentSshEnvId?: string;
-  currentPath?: string;
 }
 
 /**
@@ -50,7 +48,7 @@ export const sshCurrentDefinition: ToolDefinition = {
   type: 'function',
   function: {
     name: 'ssh_current',
-    description: '查看当前会话的SSH环境状态，包括是否已连接、当前活跃的环境ID、当前工作目录等信息',
+    description: '查看当前会话的SSH环境状态，包括是否已连接、当前活跃的环境ID等信息',
     parameters: {
       type: 'object',
       properties: {},
@@ -117,7 +115,6 @@ export const sshCurrentExecutor: ToolExecutor = (
       status: 'connected',
       connected: true,
       ssh_environment_id: envId,
-      current_path: data.currentPath,
       message: 'SSH environment is connected and ready',
     };
   })();

@@ -29,6 +29,8 @@ import Refresh from '@mui/icons-material/Refresh'
 import Language from '@mui/icons-material/Language'
 import ContentCopy from '@mui/icons-material/ContentCopy'
 import OpenInNew from '@mui/icons-material/OpenInNew'
+import PushPin from '@mui/icons-material/PushPin'
+import PushPinOutlined from '@mui/icons-material/PushPinOutlined'
 import type { SSHEnvironment } from '../../api/types'
 import {
   getSSHEnvironments,
@@ -36,6 +38,7 @@ import {
   deleteSSHEnvironment,
   healthCheckSSHEnvironment,
   restartSSHEnvironment,
+  setDefaultSSHEnvironment,
   getSSHEnvironmentAccessMappings,
   healthCheckSSHEnvironmentAccessMappings,
   healthCheckSSHEnvironmentAccessMapping,
@@ -86,6 +89,7 @@ function SandboxPage() {
   const [checkingStatus, setCheckingStatus] = useState<Record<string, boolean>>({})
   const [reconnecting, setReconnecting] = useState<Record<string, boolean>>({})
   const [deleting, setDeleting] = useState<Record<string, boolean>>({})
+  const [settingDefault, setSettingDefault] = useState<Record<string, boolean>>({})
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
     message: '',
@@ -275,6 +279,20 @@ function SandboxPage() {
       showSnackbar(error instanceof ApiError ? error.message : '强制重连失败', 'error')
     } finally {
       setReconnecting(prev => ({ ...prev, [id]: false }))
+    }
+  }
+
+  const handleSetDefault = async (id: string) => {
+    setSettingDefault((prev) => ({ ...prev, [id]: true }))
+    try {
+      await setDefaultSSHEnvironment(id)
+      await refreshEnvironmentsSnapshot('interactive')
+      showSnackbar('默认 SSH 环境已更新', 'success')
+    } catch (error) {
+      console.error('设置默认 SSH 环境失败:', error)
+      showSnackbar(error instanceof ApiError ? error.message : '设置默认 SSH 环境失败', 'error')
+    } finally {
+      setSettingDefault((prev) => ({ ...prev, [id]: false }))
     }
   }
 
@@ -576,15 +594,28 @@ function SandboxPage() {
                         <Typography variant="h6" sx={{ mb: 0.5, color: '#21005D' }}>
                           {env.name}
                         </Typography>
-                        <Chip
-                          label={getStatusText(displayStatus)}
-                          size="small"
-                          sx={{
-                            bgcolor: statusColor.bg,
-                            color: statusColor.color,
-                            fontWeight: 500,
-                          }}
-                        />
+                        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.25, flexWrap: 'wrap' }}>
+                          <Chip
+                            label={getStatusText(displayStatus)}
+                            size="small"
+                            sx={{
+                              bgcolor: statusColor.bg,
+                              color: statusColor.color,
+                              fontWeight: 500,
+                            }}
+                          />
+                          {env.isDefault && (
+                            <Chip
+                              label="默认"
+                              size="small"
+                              sx={{
+                                bgcolor: '#D0F8CE',
+                                color: '#115E59',
+                                fontWeight: 600,
+                              }}
+                            />
+                          )}
+                        </Stack>
                         {env.reconnectState === 'reconnecting' && (
                           <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: '#ED6C02' }}>
                             已重连 {formatDuration(reconnectDurationSeconds)}
@@ -601,20 +632,41 @@ function SandboxPage() {
                           </Typography>
                         )}
                       </Box>
-                      <IconButton
-                        size="small"
-                        sx={{
-                          color: deleting[env.id] ? '#B3261E' : 'text.secondary',
-                        }}
-                        onClick={() => handleDelete(env.id)}
-                        disabled={deleting[env.id]}
-                      >
-                        {deleting[env.id] ? (
-                          <CircularProgress size={20} sx={{ color: '#B3261E' }} />
-                        ) : (
-                          <Delete />
-                        )}
-                      </IconButton>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                        <Tooltip title={env.isDefault ? '当前默认环境' : '设为默认环境'}>
+                          <span>
+                            <IconButton
+                              size="small"
+                              sx={{
+                                color: env.isDefault ? '#0B6B61' : '#6750A4',
+                              }}
+                              onClick={() => handleSetDefault(env.id)}
+                              disabled={env.isDefault || settingDefault[env.id]}
+                            >
+                              {settingDefault[env.id] ? (
+                                <CircularProgress size={18} sx={{ color: '#6750A4' }} />
+                              ) : (
+                                env.isDefault ? <PushPin fontSize="small" /> : <PushPinOutlined fontSize="small" />
+                              )}
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+
+                        <IconButton
+                          size="small"
+                          sx={{
+                            color: deleting[env.id] ? '#B3261E' : 'text.secondary',
+                          }}
+                          onClick={() => handleDelete(env.id)}
+                          disabled={deleting[env.id]}
+                        >
+                          {deleting[env.id] ? (
+                            <CircularProgress size={20} sx={{ color: '#B3261E' }} />
+                          ) : (
+                            <Delete />
+                          )}
+                        </IconButton>
+                      </Box>
                     </Box>
 
                     <Stack spacing={1} sx={{ mb: 2 }}>

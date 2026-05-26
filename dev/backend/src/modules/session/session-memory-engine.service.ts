@@ -16,6 +16,23 @@ export interface SessionMemoryEngineView {
   lastTestedAt: string | null;
 }
 
+type MemoryEngineQueryAction = 'help' | 'query';
+
+interface EngineInfoView {
+  name?: string;
+  version?: string;
+  capabilities?: string[];
+}
+
+interface MemoryQueryByEngineResult {
+  success: boolean;
+  action: MemoryEngineQueryAction;
+  summary?: string;
+  engine?: EngineInfoView;
+  data: unknown;
+  nextCursor?: string | null;
+}
+
 @Injectable()
 export class SessionMemoryEngineService {
   private readonly logger = new Logger(SessionMemoryEngineService.name);
@@ -375,6 +392,81 @@ export class SessionMemoryEngineService {
     }
   }
 
+  async queryMemoryByEngine(params: {
+    endpoint: string;
+    sessionId: string;
+    contextPath: string;
+    seq: number;
+    subSeq: number;
+    action: MemoryEngineQueryAction;
+    queryPayload?: Record<string, unknown>;
+    timeoutMs?: number;
+  }): Promise<MemoryQueryByEngineResult> {
+    const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
+    if (!normalizedEndpoint) {
+      throw new BadRequestException('SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY');
+    }
+
+    if (params.action !== 'help' && params.action !== 'query') {
+      throw new BadRequestException('MEMORY_ENGINE_QUERY_FAILED: invalid action');
+    }
+
+    if (
+      params.action === 'query'
+      && (!params.queryPayload || typeof params.queryPayload !== 'object' || Array.isArray(params.queryPayload))
+    ) {
+      throw new BadRequestException('MEMORY_ENGINE_QUERY_FAILED: query object is required');
+    }
+
+    const userId = await this.messageService.getSessionOwnerId(params.sessionId);
+
+    const requestBody = {
+      mode: 'memory_query',
+      action: params.action,
+      protocolVersion: '2026-05-26',
+      source: 'higo',
+      session: {
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        ...(userId ? { userId } : {}),
+      },
+      anchor: {
+        seq: params.seq,
+        subSeq: params.subSeq,
+      },
+      ...(params.action === 'query'
+        ? {
+            query: params.queryPayload,
+          }
+        : {}),
+    };
+
+    let response: Response;
+    let payload: any;
+    try {
+      const requestResult = await this.postJson(
+        normalizedEndpoint,
+        requestBody,
+        params.timeoutMs ?? 8000,
+      );
+      response = requestResult.response;
+      payload = requestResult.payload;
+    } catch (error) {
+      throw new BadRequestException(
+        `MEMORY_ENGINE_QUERY_FAILED: ${(error as Error)?.message || String(error)}`,
+      );
+    }
+
+    if (!response.ok || payload?.ok !== true) {
+      const summary = typeof payload?.summary === 'string' && payload.summary.trim()
+        ? payload.summary.trim()
+        : `status=${response.status}`;
+      throw new BadRequestException(`MEMORY_ENGINE_QUERY_FAILED: ${summary}`);
+    }
+
+    return this.validateMemoryQueryResponse(payload, params.action);
+  }
+
   private async persistTestResult(
     sessionId: string,
     userId: string,
@@ -403,6 +495,44 @@ export class SessionMemoryEngineService {
       return '';
     }
     return trimmed;
+  }
+
+  private validateMemoryQueryResponse(
+    payload: any,
+    action: MemoryEngineQueryAction,
+  ): MemoryQueryByEngineResult {
+    const result = payload?.result;
+    if (typeof payload !== 'object' || payload === null) {
+      throw new BadRequestException('MEMORY_ENGINE_QUERY_INVALID_RESPONSE');
+    }
+
+    const engine = payload?.engine && typeof payload.engine === 'object'
+      ? {
+          name: typeof payload.engine.name === 'string' ? payload.engine.name : undefined,
+          version: typeof payload.engine.version === 'string' ? payload.engine.version : undefined,
+          capabilities: Array.isArray(payload.engine.capabilities)
+            ? payload.engine.capabilities.filter((value: unknown): value is string => typeof value === 'string')
+            : undefined,
+        }
+      : undefined;
+
+    const nextCursorRaw = (result && typeof result === 'object' && !Array.isArray(result))
+      ? (result as { nextCursor?: unknown }).nextCursor
+      : undefined;
+    const nextCursor = nextCursorRaw === null
+      ? null
+      : typeof nextCursorRaw === 'string'
+        ? nextCursorRaw
+        : undefined;
+
+    return {
+      success: true,
+      action,
+      summary: typeof payload?.summary === 'string' ? payload.summary : undefined,
+      engine,
+      data: result ?? null,
+      ...(nextCursor !== undefined ? { nextCursor } : {}),
+    };
   }
 
   private async postJson(

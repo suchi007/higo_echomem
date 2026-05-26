@@ -18,7 +18,6 @@ interface SshSwitchResult {
 interface SshToolContext {
   userId?: string;
   currentSshEnvId?: string;
-  currentPath?: string;
 }
 
 /**
@@ -109,7 +108,6 @@ export const sshSwitchExecutor: ToolExecutor = (
       const updatedData: SshToolContext = {
         ...data,
         currentSshEnvId: newEnvId,
-        currentPath: undefined, // 切换环境后重置工作目录
       };
       Object.assign(context.data, updatedData);
 

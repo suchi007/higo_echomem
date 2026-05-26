@@ -25,6 +25,13 @@ export async function getSSHEnvironments(): Promise<SSHEnvironment[]> {
 }
 
 /**
+ * 获取默认 SSH 环境
+ */
+export async function getDefaultSSHEnvironment(): Promise<SSHEnvironment | null> {
+  return get<SSHEnvironment | null>('/ssh-environments/default')
+}
+
+/**
  * 获取 SSH 环境详情
  */
 export async function getSSHEnvironment(id: string): Promise<SSHEnvironment> {
@@ -76,6 +83,13 @@ export async function connectSSHEnvironment(id: string): Promise<ConnectResponse
  */
 export async function restartSSHEnvironment(id: string): Promise<RestartResponse> {
   return post<RestartResponse>(`/ssh-environments/${id}/restart`, {})
+}
+
+/**
+ * 设置默认 SSH 环境
+ */
+export async function setDefaultSSHEnvironment(id: string): Promise<SSHEnvironment> {
+  return post<SSHEnvironment>(`/ssh-environments/${id}/default`, {})
 }
 
 function isSSHUploadResponse(value: unknown): value is SSHUploadResponse {

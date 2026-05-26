@@ -162,6 +162,88 @@ function handleResult(body) {
   };
 }
 
+function handleMemoryQuery(body) {
+  const action = body && typeof body.action === 'string' ? body.action : 'unknown';
+  const fixedExplanation = '这是 31030 桩插件的固定测试解释：memory_query 的 query/result 由插件自定义，当前为示例固定返回。';
+
+  if (action === 'help') {
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        summary: fixedExplanation,
+        result: {
+          explanation: fixedExplanation,
+          mode: 'memory_query',
+          action: 'help',
+          note: '此返回用于联调验证，不代表真实检索语法。',
+        },
+        engine: {
+          name: 'sample-memory-plugin',
+          version: '2.1.0',
+        },
+      },
+    };
+  }
+
+  if (action === 'query') {
+    const queryPayload = body && body.query;
+
+    if (!queryPayload || typeof queryPayload !== 'object' || Array.isArray(queryPayload)) {
+      return {
+        statusCode: 400,
+        payload: {
+          ok: false,
+          summary: 'query object is required when action=query',
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'query object is required',
+          },
+        },
+      };
+    }
+
+    const anchor = body && body.anchor && Number.isInteger(body.anchor.seq) && Number.isInteger(body.anchor.subSeq)
+      ? { seq: body.anchor.seq, subSeq: body.anchor.subSeq }
+      : null;
+
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        summary: fixedExplanation,
+        result: {
+          explanation: fixedExplanation,
+          mode: 'memory_query',
+          action: 'query',
+          testResponse: {
+            ok: true,
+            reason: 'stub_fixed_response',
+            anchor: anchor || { seq: 1, subSeq: 1 },
+            receivedQuery: queryPayload,
+          },
+        },
+        engine: {
+          name: 'sample-memory-plugin',
+          version: '2.1.0',
+        },
+      },
+    };
+  }
+
+  return {
+    statusCode: 400,
+    payload: {
+      ok: false,
+      summary: `unsupported action: ${action}`,
+      error: {
+        code: 'UNSUPPORTED_ACTION',
+        message: `action=${action} is not supported`,
+      },
+    },
+  };
+}
+
 function renderHtmlPage() {
   return `<!doctype html>
 <html lang="zh-CN">
@@ -189,7 +271,7 @@ function renderHtmlPage() {
     <div class="header">
       <div>
         <h2 style="margin:0">Sample Memory Plugin</h2>
-        <div style="color:#94a3b8;font-size:12px">Port ${PORT} | endpoint: POST / | mode=probe/transform/result</div>
+        <div style="color:#94a3b8;font-size:12px">Port ${PORT} | endpoint: POST / | mode=probe/transform/result/memory_query</div>
       </div>
       <div class="controls">
         <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:6px;">
@@ -330,6 +412,10 @@ const server = http.createServer(async (req, res) => {
     responsePayload = result.payload;
   } else if (mode === 'result') {
     const result = handleResult(body);
+    statusCode = result.statusCode;
+    responsePayload = result.payload;
+  } else if (mode === 'memory_query') {
+    const result = handleMemoryQuery(body);
     statusCode = result.statusCode;
     responsePayload = result.payload;
   } else {

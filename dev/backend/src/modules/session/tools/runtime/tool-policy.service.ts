@@ -12,7 +12,11 @@ export interface ToolInputResolution {
 @Injectable()
 export class ToolPolicyService {
   private readonly noGenericSnapshotTools = new Set(['ssh_execute', 'sub_agent']);
-  private readonly memoryCompressionTools = new Set(['memory_summarize_to_section']);
+  private readonly memoryToolsDisabledInCustomEngine = new Set([
+    'memory_summarize_to_section',
+    'memory_query_section',
+  ]);
+  private readonly memoryEngineOnlyTools = new Set(['memory_query_via_engine']);
 
   private readonly inputResolvers: Record<string, (input: unknown) => ToolInputResolution> = {
     ssh_execute: (input: unknown) => {
@@ -84,7 +88,14 @@ export class ToolPolicyService {
     return '若后续推理使预算上升，请及时使用 memory_summarize_to_section / memory_query_section 控制上下文长度。';
   }
 
-  filterToolsForCustomMemoryEngine(tools: ToolDefinition[]): ToolDefinition[] {
-    return tools.filter((tool) => !this.memoryCompressionTools.has(tool.function.name));
+  resolveToolsForSession(
+    tools: ToolDefinition[],
+    options: { customMemoryEngineEnabled: boolean },
+  ): ToolDefinition[] {
+    if (options.customMemoryEngineEnabled) {
+      return tools.filter((tool) => !this.memoryToolsDisabledInCustomEngine.has(tool.function.name));
+    }
+
+    return tools.filter((tool) => !this.memoryEngineOnlyTools.has(tool.function.name));
   }
 }

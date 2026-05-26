@@ -68,11 +68,14 @@ export class SessionService {
       );
     }
 
-    await this.assertSshEnvironmentOwnership(userId, createDto.sshEnvironmentId);
+    const resolvedSshEnvironmentId =
+      createDto.sshEnvironmentId ?? (await this.resolveDefaultSshEnvironmentId(userId));
+
+    await this.assertSshEnvironmentOwnership(userId, resolvedSshEnvironmentId);
 
     const session = this.sessionRepository.create({
       title: createDto.title || '新会话',
-      sshEnvironmentId: createDto.sshEnvironmentId,
+      sshEnvironmentId: resolvedSshEnvironmentId,
       workDirectory: createDto.workDirectory,
       userId,
     });
@@ -137,5 +140,14 @@ export class SessionService {
     if (!env) {
       throw new NotFoundException('SSH环境不存在');
     }
+  }
+
+  private async resolveDefaultSshEnvironmentId(userId: string): Promise<string | undefined> {
+    const env = await this.sshEnvironmentRepository.findOne({
+      where: { ownerUserId: userId, isDefault: true },
+      select: ['id'],
+    });
+
+    return env?.id;
   }
 }

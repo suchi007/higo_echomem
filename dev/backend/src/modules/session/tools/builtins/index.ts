@@ -13,7 +13,6 @@ import {
   setSshConnectionPool as setSshSwitchPool,
   setSshCapabilityMappingService,
 } from './ssh-switch.tool';
-import { sshCdDefinition, sshCdExecutor } from './ssh-cd.tool';
 import {
   sshExecuteDefinition,
   sshExecuteExecutor,
@@ -47,6 +46,11 @@ import {
   setMemoryQueryMessageService,
 } from './memory-query-section.tool';
 import {
+  memoryQueryViaEngineDefinition,
+  memoryQueryViaEngineExecutor,
+  setMemoryQueryViaEngineService,
+} from './memory-query-via-engine.tool';
+import {
   contextTargetUpdateDefinition,
   contextTargetUpdateExecutor,
   setContextTargetUpdateMessageService,
@@ -70,6 +74,7 @@ import {
   connectedObjectToolGuideExecutor,
   setConnectedObjectGatewayService,
 } from './connected-object-gateway.tool';
+import { SessionMemoryEngineService } from '../../session-memory-engine.service';
 
 /**
  * 注册所有内置工具
@@ -113,6 +118,7 @@ export function registerBuiltinTools(
   capabilityMappingService?: SshCapabilityMappingService,
   capabilityExecutionAuthService?: SshCapabilityExecutionAuthService,
   connectedObjectService?: ConnectedObjectService,
+  sessionMemoryEngineService?: SessionMemoryEngineService,
 ): void {
   // 如果提供了SSH连接池，注入到需要它的工具中
   if (sshPool) {
@@ -150,6 +156,10 @@ export function registerBuiltinTools(
     setFocusUpdateMessageService(messageService as MessageService);
   }
 
+  if (sessionMemoryEngineService) {
+    setMemoryQueryViaEngineService(sessionMemoryEngineService);
+  }
+
   registry.registerMany([
     {
       definition: getCurrentTimeDefinition,
@@ -166,6 +176,10 @@ export function registerBuiltinTools(
     {
       definition: memoryQuerySectionDefinition,
       executor: memoryQuerySectionExecutor,
+    },
+    {
+      definition: memoryQueryViaEngineDefinition,
+      executor: memoryQueryViaEngineExecutor,
     },
     {
       definition: contextTargetUpdateDefinition,
@@ -200,10 +214,6 @@ export function registerBuiltinTools(
       executor: sshSwitchExecutor,
     },
     {
-      definition: sshCdDefinition,
-      executor: sshCdExecutor,
-    },
-    {
       definition: sshExecuteDefinition,
       executor: sshExecuteExecutor,
     },
@@ -223,7 +233,6 @@ export { getCurrentTimeDefinition, getCurrentTimeExecutor } from './get-current-
 export { sshListDefinition, sshListExecutor } from './ssh-list.tool';
 export { sshCurrentDefinition, sshCurrentExecutor } from './ssh-current.tool';
 export { sshSwitchDefinition, sshSwitchExecutor } from './ssh-switch.tool';
-export { sshCdDefinition, sshCdExecutor } from './ssh-cd.tool';
 export { sshExecuteDefinition, sshExecuteExecutor } from './ssh-execute.tool';
 export { sshUploadRequestDefinition, sshUploadRequestExecutor } from './ssh-upload-request.tool';
 export {
@@ -239,6 +248,10 @@ export {
   memoryQuerySectionDefinition,
   memoryQuerySectionExecutor,
 } from './memory-query-section.tool';
+export {
+  memoryQueryViaEngineDefinition,
+  memoryQueryViaEngineExecutor,
+} from './memory-query-via-engine.tool';
 export {
   contextTargetUpdateDefinition,
   contextTargetUpdateExecutor,

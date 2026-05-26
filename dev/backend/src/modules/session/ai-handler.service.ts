@@ -249,6 +249,7 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
       this.sshCapabilityMappingService,
       this.sshCapabilityExecutionAuthService,
       this.connectedObjectService,
+      this.sessionMemoryEngineService,
     );
     this.logger.log(`Registered ${this.toolRegistry.getNames().length} builtin tools: ${this.toolRegistry.getNames().join(', ')}`);
   }
@@ -535,9 +536,9 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
 
         // 获取可用工具（内建 + 当前 session 工具视图）
         let tools = this.toolRegistry.getDefinitions(sessionId);
-        if (customMemoryEngineEnabled) {
-          tools = this.toolPolicyService.filterToolsForCustomMemoryEngine(tools);
-        }
+        tools = this.toolPolicyService.resolveToolsForSession(tools, {
+          customMemoryEngineEnabled,
+        });
 
         // 调用 AI 服务
         const stream = await this.aiService.chatCompletionStream(
@@ -1255,7 +1256,6 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
     // 这些工具会直接修改共享会话状态，保持串行可避免写冲突。
     const serializedToolNames = new Set([
       'ssh_switch',
-      'ssh_cd',
       'context_target_update',
       'focus_update',
       'memory_summarize_to_section',

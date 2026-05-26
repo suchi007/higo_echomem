@@ -79,11 +79,12 @@ export class SshEnvironmentService {
   }
 
   async create(userId: string, dto: CreateSshEnvironmentDto): Promise<SshEnvironmentResponseDto> {
+    const hasExistingEnv = (await this.sshEnvRepository.count({ where: { ownerUserId: userId } })) > 0;
     const env = this.sshEnvRepository.create({
       ...dto,
       ownerUserId: userId,
       sourceType: 'manual',
-      isDefault: false,
+      isDefault: !hasExistingEnv,
       provisionStatus: 'ready',
       provisionError: null,
       authValue: this.encryptionService.encrypt(dto.authValue),
@@ -116,11 +117,39 @@ export class SshEnvironmentService {
 
   async remove(userId: string, id: string): Promise<void> {
     const env = await this.findOwnedEnvironmentOrFail(userId, id);
+    const removedDefault = env.isDefault;
 
     // 断开连接
     await this.connectionPool.disconnect(id);
 
     await this.sshEnvRepository.remove(env);
+
+    if (removedDefault) {
+      const replacement = await this.sshEnvRepository.findOne({
+        where: { ownerUserId: userId },
+        order: { createdAt: 'DESC' },
+      });
+
+      if (replacement) {
+        await this.applyDefaultSelection(userId, replacement.id);
+      }
+    }
+  }
+
+  async findDefault(userId: string): Promise<SshEnvironmentResponseDto | null> {
+    const env = await this.sshEnvRepository.findOne({
+      where: { ownerUserId: userId, isDefault: true },
+    });
+
+    return env ? this.toResponseDto(env) : null;
+  }
+
+  async setDefault(userId: string, id: string): Promise<SshEnvironmentResponseDto> {
+    await this.findOwnedEnvironmentOrFail(userId, id);
+    await this.applyDefaultSelection(userId, id);
+
+    const env = await this.findOwnedEnvironmentOrFail(userId, id);
+    return this.toResponseDto(env);
   }
 
   async connect(userId: string, id: string): Promise<{ id: string; status: string; message: string }> {
@@ -901,6 +930,13 @@ export class SshEnvironmentService {
       throw new NotFoundException(`SSH environment not found: ${envId}`);
     }
     return env;
+  }
+
+  private async applyDefaultSelection(userId: string, envId: string): Promise<void> {
+    await this.sshEnvRepository.manager.transaction(async (manager) => {
+      await manager.update(SshEnvironment, { ownerUserId: userId, isDefault: true }, { isDefault: false });
+      await manager.update(SshEnvironment, { id: envId, ownerUserId: userId }, { isDefault: true });
+    });
   }
 
   private validateAndNormalizePath(rawPath: string): string {

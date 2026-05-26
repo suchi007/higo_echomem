@@ -44,6 +44,17 @@ export class SshEnvironmentController {
     return this.sshEnvService.findAll(user.id);
   }
 
+  @Get('default')
+  @ApiOperation({ summary: '获取默认SSH环境' })
+  @ApiResponse({
+    status: 200,
+    description: '成功返回默认SSH环境（若不存在返回 null）',
+    type: SshEnvironmentResponseDto,
+  })
+  async findDefault(@CurrentUser() user: User): Promise<SshEnvironmentResponseDto | null> {
+    return this.sshEnvService.findDefault(user.id);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: '获取SSH环境详情' })
   @ApiParam({ name: 'id', description: 'SSH环境ID' })
@@ -72,6 +83,21 @@ export class SshEnvironmentController {
     @Body() dto: CreateSshEnvironmentDto,
   ): Promise<SshEnvironmentResponseDto> {
     return this.sshEnvService.create(user.id, dto);
+  }
+
+  @Post(':id/default')
+  @ApiOperation({ summary: '设置默认SSH环境' })
+  @ApiParam({ name: 'id', description: 'SSH环境ID' })
+  @ApiResponse({
+    status: 200,
+    description: '成功设置默认SSH环境',
+    type: SshEnvironmentResponseDto,
+  })
+  async setDefault(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+  ): Promise<SshEnvironmentResponseDto> {
+    return this.sshEnvService.setDefault(user.id, id);
   }
 
   @Put(':id')

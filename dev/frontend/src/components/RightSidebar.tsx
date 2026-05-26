@@ -155,6 +155,8 @@ function RightSidebar({
     }
   }
 
+  const hideTabStrip = activeTab === 'focus' && focusMaximized
+
   const drawerContent = (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* 标题栏 - 显示当前面板标题 */}
@@ -196,76 +198,31 @@ function RightSidebar({
           </IconButton>
         )}
       </Box>
-      <Tabs
-        ref={tabsRef}
-        value={activeTab}
-        onChange={(_, value) => onTabChange(value)}
-        variant="scrollable"
-        scrollButtons="auto"
-        allowScrollButtonsMobile
-        sx={{
-          borderBottom: 1,
-          borderColor: 'divider',
-          '& .MuiTabs-indicator': {
-            backgroundColor: '#6750A4',
-          },
-          '& .MuiTabs-scrollButtons': {
-            width: 32,
-            '&.Mui-disabled': {
-              opacity: 0.3,
-            },
-          },
-        }}
-      >
-        <Tab
-          value="user"
-          icon={<Person sx={{ fontSize: 20 }} />}
+      <Collapse in={!hideTabStrip} timeout={160} unmountOnExit>
+        <Tabs
+          ref={tabsRef}
+          value={activeTab}
+          onChange={(_, value) => onTabChange(value)}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
           sx={{
-            minHeight: 48,
-            color: 'text.secondary',
-            '&.Mui-selected': {
-              color: '#6750A4',
+            borderBottom: 1,
+            borderColor: 'divider',
+            '& .MuiTabs-indicator': {
+              backgroundColor: '#6750A4',
+            },
+            '& .MuiTabs-scrollButtons': {
+              width: 32,
+              '&.Mui-disabled': {
+                opacity: 0.3,
+              },
             },
           }}
-        />
-        <Tab
-          value="focus"
-          id="right-sidebar-tab-focus"
-          icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
-          sx={{
-            minHeight: 48,
-            color: 'text.secondary',
-            '&.Mui-selected': {
-              color: '#6750A4',
-            },
-          }}
-        />
-        <Tab
-          value="context"
-          icon={<AccountTree sx={{ fontSize: 20 }} />}
-          sx={{
-            minHeight: 48,
-            color: 'text.secondary',
-            '&.Mui-selected': {
-              color: '#6750A4',
-            },
-          }}
-        />
-        <Tab
-          value="objects"
-          icon={<DeviceHub sx={{ fontSize: 20 }} />}
-          sx={{
-            minHeight: 48,
-            color: 'text.secondary',
-            '&.Mui-selected': {
-              color: '#6750A4',
-            },
-          }}
-        />
-        {memoryEngineConfigEnabled && (
+        >
           <Tab
-            value="config"
-            icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
+            value="user"
+            icon={<Person sx={{ fontSize: 20 }} />}
             sx={{
               minHeight: 48,
               color: 'text.secondary',
@@ -274,8 +231,55 @@ function RightSidebar({
               },
             }}
           />
-        )}
-      </Tabs>
+          <Tab
+            value="focus"
+            id="right-sidebar-tab-focus"
+            icon={<CenterFocusStrong sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
+          <Tab
+            value="context"
+            icon={<AccountTree sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
+          <Tab
+            value="objects"
+            icon={<DeviceHub sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
+          {memoryEngineConfigEnabled && (
+            <Tab
+              value="config"
+              icon={<SettingsSuggest sx={{ fontSize: 20 }} />}
+              sx={{
+                minHeight: 48,
+                color: 'text.secondary',
+                '&.Mui-selected': {
+                  color: '#6750A4',
+                },
+              }}
+            />
+          )}
+        </Tabs>
+      </Collapse>
 
       <Box
         sx={{

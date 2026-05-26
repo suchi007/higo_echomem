@@ -92,6 +92,7 @@ export interface NetworkEnvironment {
 export interface SSHEnvironment {
   id: string
   name: string
+  isDefault: boolean
   networkEnvironmentId?: string | null
   host: string
   port: number
@@ -123,6 +124,7 @@ export interface CreateSSHEnvironmentRequest {
 
 export interface UpdateSSHEnvironmentRequest {
   name?: string
+  isDefault?: boolean
   networkEnvironmentId?: string
   host?: string
   port?: number

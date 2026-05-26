@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Session } from '../../entities/session.entity';
+import { SshEnvironment } from '../../../ssh/entities/ssh-environment.entity';
 import { ToolExecutionController, ToolExecutionStatus, ToolResult, ToolViewSnapshotPayload } from '..';
 import { ToolExecutorService } from '../tool-executor.service';
 import { ToolRegistryService } from '../tool-registry.service';
@@ -36,6 +37,8 @@ export class ToolExecutionRuntimeService {
     private readonly toolStreamHubService: ToolStreamHubService,
     @InjectRepository(Session)
     private readonly sessionRepository: Repository<Session>,
+    @InjectRepository(SshEnvironment)
+    private readonly sshEnvironmentRepository: Repository<SshEnvironment>,
   ) {}
 
   async execute(
@@ -54,10 +57,21 @@ export class ToolExecutionRuntimeService {
 
     const sessionOwner = await this.sessionRepository.findOne({
       where: { id: sessionId },
-      select: ['id', 'userId'],
+      select: ['id', 'userId', 'sshEnvironmentId'],
     });
     if (sessionOwner?.userId) {
       Object.assign(toolContextData, { userId: sessionOwner.userId });
+
+      const hasCurrentSshEnv = typeof (toolContextData as { currentSshEnvId?: unknown }).currentSshEnvId === 'string'
+        && String((toolContextData as { currentSshEnvId?: unknown }).currentSshEnvId).length > 0;
+
+      if (!hasCurrentSshEnv) {
+        const defaultSshEnvId = sessionOwner.sshEnvironmentId
+          || (await this.resolveDefaultSshEnvironmentId(sessionOwner.userId));
+        if (defaultSshEnvId) {
+          Object.assign(toolContextData, { currentSshEnvId: defaultSshEnvId });
+        }
+      }
     }
 
     this.toolStreamHubService.ensureStream({
@@ -156,5 +170,14 @@ export class ToolExecutionRuntimeService {
     );
 
     return { result: resultPromise, controller };
+  }
+
+  private async resolveDefaultSshEnvironmentId(userId: string): Promise<string | null> {
+    const env = await this.sshEnvironmentRepository.findOne({
+      where: { ownerUserId: userId, isDefault: true },
+      select: ['id'],
+    });
+
+    return env?.id ?? null;
   }
 }

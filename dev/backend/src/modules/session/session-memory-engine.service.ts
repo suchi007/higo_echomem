@@ -253,6 +253,8 @@ export class SessionMemoryEngineService {
       throw new BadRequestException('SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY');
     }
 
+    const userId = await this.messageService.getSessionOwnerId(params.sessionId);
+
     const transformPayload = {
       mode: 'transform',
       protocolVersion: '2026-05-25',
@@ -260,6 +262,7 @@ export class SessionMemoryEngineService {
       session: {
         sessionId: params.sessionId,
         contextPath: params.contextPath,
+        ...(userId ? { userId } : {}),
       },
       round: {
         roundId: params.roundId,

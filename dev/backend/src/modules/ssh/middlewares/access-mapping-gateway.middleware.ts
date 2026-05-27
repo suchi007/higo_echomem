@@ -16,7 +16,6 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
     .trim()
     .toLowerCase()
     .replace(/^\.+/, '');
-  private readonly configuredLoginUrl = (process.env.ACCESS_MAPPING_LOGIN_URL || '').trim();
 
   constructor(
     private readonly accessMappingService: AccessMappingService,
@@ -199,11 +198,10 @@ export class AccessMappingGatewayMiddleware implements NestMiddleware {
 
   private buildLoginUrl(req: Request, originalHost: string): URL | null {
     const fallbackBase = `${this.getForwardedProto(req)}://${this.domainSuffix}/login`;
-    const rawLoginUrl = this.configuredLoginUrl || fallbackBase;
 
     let loginUrl: URL;
     try {
-      loginUrl = new URL(rawLoginUrl);
+      loginUrl = new URL(fallbackBase);
     } catch {
       return null;
     }

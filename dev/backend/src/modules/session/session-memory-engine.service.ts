@@ -34,6 +34,21 @@ interface MemoryQueryByEngineResult {
 }
 
 type SessionMemoryEngineOperation = 'test' | 'transform' | 'result' | 'memory_query';
+type SessionMemoryEngineCallOutcome = 'success' | 'error' | 'skipped';
+
+export interface SessionMemoryEngineCallLogView {
+  occurredAt: string;
+  operation: SessionMemoryEngineOperation;
+  outcome: SessionMemoryEngineCallOutcome;
+  endpoint: string;
+  message: string;
+  sessionId: string;
+  contextPath?: string;
+  roundId?: string;
+  seq?: number;
+  subSeq?: number;
+  statusCode?: number;
+}
 
 export interface SessionMemoryEngineErrorLogView {
   occurredAt: string;
@@ -51,8 +66,8 @@ export interface SessionMemoryEngineErrorLogView {
 @Injectable()
 export class SessionMemoryEngineService {
   private readonly logger = new Logger(SessionMemoryEngineService.name);
-  private readonly recentErrorLogsBySession = new Map<string, SessionMemoryEngineErrorLogView[]>();
-  private static readonly MAX_ERROR_LOGS = 10;
+  private readonly recentCallLogsBySession = new Map<string, SessionMemoryEngineCallLogView[]>();
+  private static readonly MAX_CALL_LOGS = 10;
 
   constructor(
     @InjectRepository(SessionMemoryEngine)
@@ -161,6 +176,14 @@ export class SessionMemoryEngineService {
           summary = typeof probe.payload?.summary === 'string' && probe.payload.summary.trim()
             ? probe.payload.summary.trim()
             : 'probe ok';
+          this.appendCallLog({
+            operation: 'test',
+            outcome: 'success',
+            endpoint: normalizedEndpoint,
+            message: summary,
+            sessionId,
+            statusCode: probe.response.status,
+          });
           if (probe.payload?.engine && typeof probe.payload.engine === 'object') {
             engine = {
               name: typeof probe.payload.engine.name === 'string' ? probe.payload.engine.name : undefined,
@@ -216,6 +239,17 @@ export class SessionMemoryEngineService {
   }): Promise<{ messages: any[]; summary?: string; pluginContext?: Record<string, unknown> | null }> {
     const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
     if (!normalizedEndpoint) {
+      this.appendCallLog({
+        operation: 'transform',
+        outcome: 'skipped',
+        endpoint: '',
+        message: 'SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY',
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.anchor.seq,
+        subSeq: params.anchor.subSeq,
+      });
       throw new BadRequestException('SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY');
     }
 
@@ -369,6 +403,19 @@ export class SessionMemoryEngineService {
       });
     }
 
+    this.appendCallLog({
+      operation: 'transform',
+      outcome: 'success',
+      endpoint: normalizedEndpoint,
+      message: `transform ok (messages=${transformedMessages.length})`,
+      sessionId: params.sessionId,
+      contextPath: params.contextPath,
+      roundId: params.roundId,
+      seq: params.anchor.seq,
+      subSeq: params.anchor.subSeq,
+      statusCode: 200,
+    });
+
     return {
       messages: transformedMessages,
       summary: typeof payload?.summary === 'string' ? payload.summary : undefined,
@@ -399,6 +446,16 @@ export class SessionMemoryEngineService {
   }): Promise<void> {
     const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
     if (!normalizedEndpoint) {
+      this.appendCallLog({
+        operation: 'result',
+        outcome: 'skipped',
+        endpoint: '',
+        message: 'result not sent: endpoint is empty',
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        roundId: params.roundId,
+        seq: params.seq,
+      });
       return;
     }
 
@@ -490,6 +547,21 @@ export class SessionMemoryEngineService {
         this.logger.warn(
           `[memory-engine-result] callback failed session=${params.sessionId} seq=${params.seq}: ${summary}`,
         );
+      } else {
+        const resultSummary = typeof resultResponse.payload?.summary === 'string' && resultResponse.payload.summary.trim()
+          ? resultResponse.payload.summary.trim()
+          : 'result callback ok';
+        this.appendCallLog({
+          operation: 'result',
+          outcome: 'success',
+          endpoint: normalizedEndpoint,
+          message: resultSummary,
+          sessionId: params.sessionId,
+          contextPath: params.contextPath,
+          roundId: params.roundId,
+          seq: params.seq,
+          statusCode: resultResponse.response.status,
+        });
       }
     } catch (error) {
       this.appendErrorLog({
@@ -521,6 +593,16 @@ export class SessionMemoryEngineService {
   }): Promise<MemoryQueryByEngineResult> {
     const normalizedEndpoint = this.normalizeEndpoint(params.endpoint);
     if (!normalizedEndpoint) {
+      this.appendCallLog({
+        operation: 'memory_query',
+        outcome: 'skipped',
+        endpoint: '',
+        message: 'SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY',
+        sessionId: params.sessionId,
+        contextPath: params.contextPath,
+        seq: params.seq,
+        subSeq: params.subSeq,
+      });
       throw new BadRequestException('SESSION_MEMORY_ENGINE_ENDPOINT_EMPTY');
     }
 
@@ -600,15 +682,67 @@ export class SessionMemoryEngineService {
       throw new BadRequestException(`MEMORY_ENGINE_QUERY_FAILED: ${summary}`);
     }
 
+    const querySummary = typeof payload?.summary === 'string' && payload.summary.trim()
+      ? payload.summary.trim()
+      : `memory_query ${params.action} ok`;
+    this.appendCallLog({
+      operation: 'memory_query',
+      outcome: 'success',
+      endpoint: normalizedEndpoint,
+      message: querySummary,
+      sessionId: params.sessionId,
+      contextPath: params.contextPath,
+      seq: params.seq,
+      subSeq: params.subSeq,
+      statusCode: response.status,
+    });
+
     return this.validateMemoryQueryResponse(payload, params.action);
   }
 
-  getRecentErrorLogs(sessionId: string, limit = 10): SessionMemoryEngineErrorLogView[] {
-    const entries = this.recentErrorLogsBySession.get(sessionId) ?? [];
+  recordResultSkipped(params: {
+    sessionId: string;
+    contextPath: string;
+    seq: number;
+    roundId: string;
+    reason: string;
+    endpoint?: string;
+  }): void {
+    this.appendCallLog({
+      operation: 'result',
+      outcome: 'skipped',
+      endpoint: this.normalizeEndpoint(params.endpoint ?? ''),
+      message: params.reason,
+      sessionId: params.sessionId,
+      contextPath: params.contextPath,
+      roundId: params.roundId,
+      seq: params.seq,
+    });
+  }
+
+  getRecentCallLogs(sessionId: string, limit = 10): SessionMemoryEngineCallLogView[] {
+    const entries = this.recentCallLogsBySession.get(sessionId) ?? [];
     const normalizedLimit = Number.isFinite(limit) && limit > 0
-      ? Math.min(Math.floor(limit), SessionMemoryEngineService.MAX_ERROR_LOGS)
-      : SessionMemoryEngineService.MAX_ERROR_LOGS;
+      ? Math.min(Math.floor(limit), SessionMemoryEngineService.MAX_CALL_LOGS)
+      : SessionMemoryEngineService.MAX_CALL_LOGS;
     return entries.slice(0, normalizedLimit);
+  }
+
+  getRecentErrorLogs(sessionId: string, limit = 10): SessionMemoryEngineErrorLogView[] {
+    return this.getRecentCallLogs(sessionId, limit)
+      .filter((entry) => entry.outcome === 'error')
+      .map((entry) => ({
+        occurredAt: entry.occurredAt,
+        operation: entry.operation,
+        endpoint: entry.endpoint,
+        message: entry.message,
+        sessionId: entry.sessionId,
+        ...(entry.contextPath ? { contextPath: entry.contextPath } : {}),
+        ...(entry.roundId ? { roundId: entry.roundId } : {}),
+        ...(typeof entry.seq === 'number' ? { seq: entry.seq } : {}),
+        ...(typeof entry.subSeq === 'number' ? { subSeq: entry.subSeq } : {}),
+        ...(typeof entry.statusCode === 'number' ? { statusCode: entry.statusCode } : {}),
+      }));
   }
 
   private async persistTestResult(
@@ -720,6 +854,38 @@ export class SessionMemoryEngineService {
     };
   }
 
+  private appendCallLog(entry: {
+    operation: SessionMemoryEngineOperation;
+    outcome: SessionMemoryEngineCallOutcome;
+    endpoint: string;
+    message: string;
+    sessionId: string;
+    contextPath?: string;
+    roundId?: string;
+    seq?: number;
+    subSeq?: number;
+    statusCode?: number;
+  }): void {
+    const normalizedEndpoint = this.normalizeEndpoint(entry.endpoint);
+    const next: SessionMemoryEngineCallLogView = {
+      occurredAt: new Date().toISOString(),
+      operation: entry.operation,
+      outcome: entry.outcome,
+      endpoint: normalizedEndpoint,
+      message: entry.message,
+      sessionId: entry.sessionId,
+      ...(entry.contextPath ? { contextPath: entry.contextPath } : {}),
+      ...(entry.roundId ? { roundId: entry.roundId } : {}),
+      ...(typeof entry.seq === 'number' ? { seq: entry.seq } : {}),
+      ...(typeof entry.subSeq === 'number' ? { subSeq: entry.subSeq } : {}),
+      ...(typeof entry.statusCode === 'number' ? { statusCode: entry.statusCode } : {}),
+    };
+
+    const current = this.recentCallLogsBySession.get(entry.sessionId) ?? [];
+    const updated = [next, ...current].slice(0, SessionMemoryEngineService.MAX_CALL_LOGS);
+    this.recentCallLogsBySession.set(entry.sessionId, updated);
+  }
+
   private appendErrorLog(entry: {
     operation: SessionMemoryEngineOperation;
     endpoint: string;
@@ -731,23 +897,10 @@ export class SessionMemoryEngineService {
     subSeq?: number;
     statusCode?: number;
   }): void {
-    const normalizedEndpoint = this.normalizeEndpoint(entry.endpoint);
-    const next: SessionMemoryEngineErrorLogView = {
-      occurredAt: new Date().toISOString(),
-      operation: entry.operation,
-      endpoint: normalizedEndpoint,
-      message: entry.message,
-      sessionId: entry.sessionId,
-      ...(entry.contextPath ? { contextPath: entry.contextPath } : {}),
-      ...(entry.roundId ? { roundId: entry.roundId } : {}),
-      ...(typeof entry.seq === 'number' ? { seq: entry.seq } : {}),
-      ...(typeof entry.subSeq === 'number' ? { subSeq: entry.subSeq } : {}),
-      ...(typeof entry.statusCode === 'number' ? { statusCode: entry.statusCode } : {}),
-    };
-
-    const current = this.recentErrorLogsBySession.get(entry.sessionId) ?? [];
-    const updated = [next, ...current].slice(0, SessionMemoryEngineService.MAX_ERROR_LOGS);
-    this.recentErrorLogsBySession.set(entry.sessionId, updated);
+    this.appendCallLog({
+      ...entry,
+      outcome: 'error',
+    });
   }
 
   private throwInvalidTransformResponse(params: {

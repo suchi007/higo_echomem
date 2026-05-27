@@ -35,13 +35,13 @@ import type { MessageFocus } from '../types/message'
 import type { SessionContextPathItem } from '../api'
 import { getConnectedObjects } from '../api'
 import {
+  getSessionMemoryEngineRecentCalls,
   getSessionMemoryEngineConfig,
-  getSessionMemoryEngineRecentErrors,
   updateSessionMemoryEngineConfig,
   testSessionMemoryEngine,
 } from '../api'
 import type { ConnectedObject } from '../api'
-import type { SessionMemoryEngineErrorLog } from '../api'
+import type { SessionMemoryEngineCallLog } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { FocusPanel } from './FocusPanel'
@@ -339,21 +339,21 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
   const [lastTestedAt, setLastTestedAt] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [successText, setSuccessText] = useState<string | null>(null)
-  const [recentErrorsLoading, setRecentErrorsLoading] = useState(false)
-  const [recentErrors, setRecentErrors] = useState<SessionMemoryEngineErrorLog[]>([])
-  const [recentErrorsErrorText, setRecentErrorsErrorText] = useState<string | null>(null)
+  const [recentCallsLoading, setRecentCallsLoading] = useState(false)
+  const [recentCalls, setRecentCalls] = useState<SessionMemoryEngineCallLog[]>([])
+  const [recentCallsErrorText, setRecentCallsErrorText] = useState<string | null>(null)
 
-  const loadRecentErrors = async (targetSessionId: string) => {
-    setRecentErrorsLoading(true)
-    setRecentErrorsErrorText(null)
+  const loadRecentCalls = async (targetSessionId: string) => {
+    setRecentCallsLoading(true)
+    setRecentCallsErrorText(null)
     try {
-      const result = await getSessionMemoryEngineRecentErrors(targetSessionId, 10)
-      setRecentErrors(result.items || [])
+      const result = await getSessionMemoryEngineRecentCalls(targetSessionId, 10)
+      setRecentCalls(result.items || [])
     } catch (error: any) {
-      setRecentErrors([])
-      setRecentErrorsErrorText(error?.message || '加载最近错误日志失败')
+      setRecentCalls([])
+      setRecentCallsErrorText(error?.message || '加载最近调用日志失败')
     } finally {
-      setRecentErrorsLoading(false)
+      setRecentCallsLoading(false)
     }
   }
 
@@ -364,8 +364,8 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
       setLastTestStatus('unknown')
       setLastTestMessage(null)
       setLastTestedAt(null)
-      setRecentErrors([])
-      setRecentErrorsErrorText(null)
+      setRecentCalls([])
+      setRecentCallsErrorText(null)
       setErrorText(null)
       setSuccessText(null)
       return
@@ -384,7 +384,7 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
         setLastTestStatus(config.lastTestStatus)
         setLastTestMessage(config.lastTestMessage)
         setLastTestedAt(config.lastTestedAt)
-        void loadRecentErrors(sessionId)
+        void loadRecentCalls(sessionId)
       })
       .catch((error: any) => {
         if (!active) return
@@ -422,12 +422,12 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
       setLastTestMessage(result.summary)
       setLastTestedAt(new Date().toISOString())
       setSuccessText(`测试完成（${result.latencyMs}ms）`)
-      await loadRecentErrors(sessionId)
+      await loadRecentCalls(sessionId)
     } catch (error: any) {
       setLastTestStatus('error')
       setErrorText(error?.message || '测试失败')
       setSuccessText(null)
-      await loadRecentErrors(sessionId)
+      await loadRecentCalls(sessionId)
     } finally {
       setTesting(false)
     }
@@ -452,7 +452,7 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
       setLastTestMessage(next.lastTestMessage)
       setLastTestedAt(next.lastTestedAt)
       setSuccessText('配置已保存')
-      await loadRecentErrors(sessionId)
+      await loadRecentCalls(sessionId)
     } catch (error: any) {
       setErrorText(error?.message || '保存失败')
       setSuccessText(null)
@@ -559,7 +559,7 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
 
         <Box sx={{ mt: 0.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
           <Typography variant="subtitle2" sx={{ color: '#21005D' }}>
-            最近 10 条调用错误日志
+            最近 10 条调用日志
           </Typography>
           <Button
             size="small"
@@ -568,37 +568,37 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
               if (!sessionId) {
                 return
               }
-              void loadRecentErrors(sessionId)
+              void loadRecentCalls(sessionId)
             }}
-            disabled={recentErrorsLoading}
+            disabled={recentCallsLoading}
             sx={{ textTransform: 'none', minWidth: 'auto', px: 0 }}
           >
             刷新
           </Button>
         </Box>
 
-        {recentErrorsLoading && (
+        {recentCallsLoading && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <CircularProgress size={14} />
             <Typography variant="caption" color="text.secondary">
-              正在加载错误日志...
+              正在加载调用日志...
             </Typography>
           </Box>
         )}
 
-        {recentErrorsErrorText && (
+        {recentCallsErrorText && (
           <Alert severity="warning" sx={{ py: 0.5 }}>
-            {recentErrorsErrorText}
+            {recentCallsErrorText}
           </Alert>
         )}
 
-        {!recentErrorsLoading && !recentErrorsErrorText && recentErrors.length === 0 && (
+        {!recentCallsLoading && !recentCallsErrorText && recentCalls.length === 0 && (
           <Typography variant="caption" color="text.secondary">
-            暂无调用错误。
+            暂无调用日志。
           </Typography>
         )}
 
-        {!recentErrorsLoading && recentErrors.length > 0 && (
+        {!recentCallsLoading && recentCalls.length > 0 && (
           <Paper
             elevation={0}
             sx={{
@@ -612,11 +612,18 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
             }}
           >
             <List dense disablePadding>
-              {recentErrors.map((item, index) => (
-                <ListItem key={`${item.occurredAt}-${index}`} disablePadding sx={{ mb: index === recentErrors.length - 1 ? 0 : 1 }}>
+              {recentCalls.map((item, index) => (
+                <ListItem key={`${item.occurredAt}-${index}`} disablePadding sx={{ mb: index === recentCalls.length - 1 ? 0 : 1 }}>
                   <Box sx={{ width: '100%' }}>
-                    <Typography variant="caption" sx={{ display: 'block', color: '#7F1D1D', fontWeight: 600 }}>
-                      [{item.operation}] {item.message}
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: 'block',
+                        color: item.outcome === 'error' ? '#7F1D1D' : item.outcome === 'skipped' ? '#9A3412' : '#14532D',
+                        fontWeight: 600,
+                      }}
+                    >
+                      [{item.operation}] [{item.outcome}] {item.message}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', wordBreak: 'break-all' }}>
                       时间：{new Date(item.occurredAt).toLocaleString()} | endpoint：{item.endpoint || '未记录'}

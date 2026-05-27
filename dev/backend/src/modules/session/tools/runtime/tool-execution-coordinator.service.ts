@@ -19,7 +19,6 @@ interface ToolExecutionLogger {
 @Injectable()
 export class ToolExecutionCoordinatorService {
   private readonly defaultExecutionKeyPrefix = 'tool';
-  private readonly parallelMode = (process.env.TOOL_PARALLEL_MODE || 'conflict-aware').toLowerCase();
 
   private normalizeExecutionKeys(keys: string[] | undefined, fallbackToolName: string): string[] {
     const normalized = (keys || [])
@@ -123,28 +122,6 @@ export class ToolExecutionCoordinatorService {
           item.tool.function.name,
         ),
       }));
-
-    if (this.parallelMode === 'legacy') {
-      deps.logger.log('[executeTools] Running in legacy mode (serial execution)');
-      for (const item of executable) {
-        await deps.executeTool(item.tool, item.callId);
-      }
-
-      for (const item of prepared) {
-        const { callId } = item;
-        const resolved = deps.resolveToolResult(callId, handler.buffer.toolResponses);
-        if (resolved.found) {
-          results.push({ callId, result: resolved.result });
-          deps.logger.log(`[executeTools] Found result for toolCallId=${callId}`);
-        } else {
-          deps.logger.warn(`[executeTools] No result found for toolCallId=${callId}, adding error response`);
-          results.push({ callId, result: resolved.result });
-        }
-      }
-
-      deps.logger.log(`[executeTools] Returning ${results.length} tool results (expected ${toolCalls.length})`);
-      return results;
-    }
 
     const batches = this.buildBatches(executable);
     deps.logger.log(

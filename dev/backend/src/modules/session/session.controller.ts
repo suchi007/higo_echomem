@@ -90,6 +90,20 @@ export class SessionController {
     };
   }
 
+  @Get(':sessionId/memory-engine/calls')
+  @ApiOperation({ summary: '获取会话自定义记忆引擎最近调用日志' })
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
+  async getMemoryEngineRecentCalls(
+    @Param('sessionId') sessionId: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    const parsedLimit = limitRaw ? Number(limitRaw) : undefined;
+    const limit = Number.isFinite(parsedLimit) ? Number(parsedLimit) : 10;
+    return {
+      items: this.sessionMemoryEngineService.getRecentCallLogs(sessionId, limit),
+    };
+  }
+
   private parseContextPath(rawContextPath: string): string {
     try {
       const decoded = decodeURIComponent(rawContextPath);

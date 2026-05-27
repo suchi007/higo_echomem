@@ -68,15 +68,7 @@ export class AuthController {
     return `.${normalized}`;
   }
 
-  private resolveCookieSameSite(req: Request, secure: boolean): 'lax' | 'none' {
-    const configured = (process.env.AUTH_COOKIE_SAMESITE || '').trim().toLowerCase()
-    if (configured === 'none' && secure) {
-      return 'none'
-    }
-    if (configured === 'lax') {
-      return 'lax'
-    }
-
+  private resolveCookieSameSite(secure: boolean): 'lax' | 'none' {
     // In modern browsers, embedded auth (third-party iframe) requires SameSite=None + Secure.
     // Request headers cannot reliably reveal top-level-site context, so default to None on HTTPS.
     return secure ? 'none' : 'lax'
@@ -88,7 +80,7 @@ export class AuthController {
     authData: { accessToken: string; refreshToken: string },
   ): void {
     const secure = this.isSecureRequest(req);
-    const sameSite = this.resolveCookieSameSite(req, secure)
+    const sameSite = this.resolveCookieSameSite(secure)
     const cookieDomain = this.getCookieDomain();
     const commonOptions = {
       secure,
@@ -119,7 +111,7 @@ export class AuthController {
 
   private clearAuthCookies(req: Request, res: Response): void {
     const secure = this.isSecureRequest(req);
-    const sameSite = this.resolveCookieSameSite(req, secure)
+    const sameSite = this.resolveCookieSameSite(secure)
     const cookieDomain = this.getCookieDomain();
     const clearOptions = {
       path: '/',

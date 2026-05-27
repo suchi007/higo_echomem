@@ -520,14 +520,14 @@ start_frontend() {
     # 设置后端 API 地址
     local backend_port=$(get_port backend)
     export VITE_BACKEND_API_URL="http://localhost:$backend_port"
-    export VITE_SESSION_MEMORY_ENGINE_SETTINGS_ENABLED="${SESSION_MEMORY_ENGINE_SETTINGS_ENABLED:-false}"
+    export VITE_DEVELOPE_MODE="${DEVELOPE_MODE:-false}"
 
     local fe_build_version
     fe_build_version=$(resolve_frontend_build_version)
     export FE_BUILD_VERSION="$fe_build_version"
     export VITE_APP_VERSION="$fe_build_version"
     log_info "前端编译版本: $VITE_APP_VERSION"
-    log_info "前端会话配置入口开关: $VITE_SESSION_MEMORY_ENGINE_SETTINGS_ENABLED"
+    log_info "前端开发模式开关: $VITE_DEVELOPE_MODE"
 
     # 生产启动流程：先构建前端，再以 preview 提供静态资源服务
     log_info "编译前端..."

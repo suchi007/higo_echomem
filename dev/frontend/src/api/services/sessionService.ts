@@ -15,6 +15,7 @@ import type {
   SessionMemoryEngineConfig,
   SessionMemoryEngineCallLogsResponse,
   SessionMemoryEngineErrorLogsResponse,
+  PrimaryModelLastRequestPreviewResponse,
   UpdateSessionMemoryEngineRequest,
   TestSessionMemoryEngineRequest,
   TestSessionMemoryEngineResponse,
@@ -127,6 +128,18 @@ export function getSessionMemoryEngineRecentCalls(
   limit = 10,
 ): Promise<SessionMemoryEngineCallLogsResponse> {
   return get<SessionMemoryEngineCallLogsResponse>(`/sessions/${sessionId}/memory-engine/calls`, { limit })
+}
+
+/**
+ * 获取当前 context_path 最近一次发给 primary 模型的完整请求
+ */
+export function getPrimaryModelLastRequestPreview(
+  sessionId: string,
+  contextPath: string,
+): Promise<PrimaryModelLastRequestPreviewResponse> {
+  return get<PrimaryModelLastRequestPreviewResponse>(`/sessions/${sessionId}/primary-model/last-request`, {
+    contextPath,
+  })
 }
 
 interface SessionContextSnapshotEvent {

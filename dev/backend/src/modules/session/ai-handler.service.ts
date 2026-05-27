@@ -126,6 +126,23 @@ interface RoundMemoryTransformSnapshot {
   contextEnvironment?: string;
 }
 
+export interface PrimaryModelLastRequestPreview {
+  occurredAt: string;
+  sessionId: string;
+  contextPath: string;
+  seq: number;
+  turnIndex: number;
+  request: {
+    model: string;
+    messages: unknown[];
+    temperature: number;
+    max_tokens: number;
+    stream: true;
+    tools?: unknown[];
+    tool_choice?: 'auto';
+  };
+}
+
 /**
  * Handler 实例
  */
@@ -165,9 +182,10 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   // Handler 实例映射: key = `${sessionId}:${contextPath}:${seq}`
   private handlers = new Map<string, HandlerInstance>();
   private readonly contextStartReservations = new Set<string>();
+  private readonly lastPrimaryModelRequestByContext = new Map<string, PrimaryModelLastRequestPreview>();
 
   private isSessionMemoryEngineSettingsEnabled(): boolean {
-    const raw = String(process.env.SESSION_MEMORY_ENGINE_SETTINGS_ENABLED || 'false').trim().toLowerCase();
+    const raw = String(process.env.DEVELOPE_MODE || 'false').trim().toLowerCase();
     return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
   }
 
@@ -257,6 +275,75 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     // 清理所有 handler
     this.handlers.clear();
+    this.lastPrimaryModelRequestByContext.clear();
+  }
+
+  getLastPrimaryModelRequestPreview(sessionId: string, contextPath: string): PrimaryModelLastRequestPreview | null {
+    const key = `${sessionId}:${contextPath}`;
+    const item = this.lastPrimaryModelRequestByContext.get(key);
+    if (!item) {
+      return null;
+    }
+    return JSON.parse(JSON.stringify(item)) as PrimaryModelLastRequestPreview;
+  }
+
+  private getPrimaryModel(): string {
+    return String(process.env.AI_PRIMARY_MODEL || '').trim() || 'qwen-plus';
+  }
+
+  private getPrimaryTemperature(): number {
+    const parsed = Number.parseFloat(String(process.env.AI_TEMPERATURE || '0.7'));
+    return Number.isFinite(parsed) ? parsed : 0.7;
+  }
+
+  private getPrimaryMaxTokens(): number {
+    const parsed = Number.parseInt(String(process.env.AI_MAX_TOKENS || '2048'), 10);
+    return Number.isFinite(parsed) ? parsed : 2048;
+  }
+
+  private buildPrimaryModelRequestSnapshot(
+    modelMessages: any[],
+    tools: any[] | undefined,
+  ): PrimaryModelLastRequestPreview['request'] {
+    const normalizedMessages = this.applyReasoningContentFeedback(modelMessages);
+    const request: PrimaryModelLastRequestPreview['request'] = {
+      model: this.getPrimaryModel(),
+      messages: normalizedMessages,
+      temperature: this.getPrimaryTemperature(),
+      max_tokens: this.getPrimaryMaxTokens(),
+      stream: true,
+    };
+
+    if (tools && tools.length > 0) {
+      request.tools = tools;
+      request.tool_choice = 'auto';
+    }
+
+    return request;
+  }
+
+  private recordPrimaryModelRequestSnapshot(params: {
+    sessionId: string;
+    contextPath: string;
+    seq: number;
+    turnIndex: number;
+    modelMessages: any[];
+    tools: any[];
+  }): void {
+    const key = `${params.sessionId}:${params.contextPath}`;
+    const request = this.buildPrimaryModelRequestSnapshot(
+      params.modelMessages,
+      params.tools.length > 0 ? params.tools : undefined,
+    );
+
+    this.lastPrimaryModelRequestByContext.set(key, {
+      occurredAt: new Date().toISOString(),
+      sessionId: params.sessionId,
+      contextPath: params.contextPath,
+      seq: params.seq,
+      turnIndex: params.turnIndex,
+      request,
+    });
   }
 
   /**
@@ -538,6 +625,15 @@ export class AiHandlerService implements OnModuleInit, OnModuleDestroy {
         let tools = this.toolRegistry.getDefinitions(sessionId);
         tools = this.toolPolicyService.resolveToolsForSession(tools, {
           customMemoryEngineEnabled,
+        });
+
+        this.recordPrimaryModelRequestSnapshot({
+          sessionId,
+          contextPath,
+          seq,
+          turnIndex: turnCount + 1,
+          modelMessages,
+          tools,
         });
 
         // 调用 AI 服务

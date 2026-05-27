@@ -132,7 +132,7 @@ function HomePage() {
   const [activeContextPath, setActiveContextPath] = useState('/')
   const [selectedFocus, setSelectedFocus] = useState<MessageFocus | undefined>(undefined)
   const memoryEngineConfigEnabled = parseEnvBoolean(
-    import.meta.env.VITE_SESSION_MEMORY_ENGINE_SETTINGS_ENABLED,
+    import.meta.env.VITE_DEVELOPE_MODE,
     false,
   )
 

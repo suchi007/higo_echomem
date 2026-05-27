@@ -37,14 +37,16 @@ import { getConnectedObjects } from '../api'
 import {
   getSessionMemoryEngineRecentCalls,
   getSessionMemoryEngineConfig,
+  getPrimaryModelLastRequestPreview,
   updateSessionMemoryEngineConfig,
   testSessionMemoryEngine,
 } from '../api'
 import type { ConnectedObject } from '../api'
-import type { SessionMemoryEngineCallLog } from '../api'
+import type { PrimaryModelLastRequestPreview, SessionMemoryEngineCallLog } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import { FocusPanel } from './FocusPanel'
+import { FilePreviewDialog } from './link-dialogs/FilePreviewDialog'
 
 const DRAWER_WIDTH = 320
 
@@ -131,7 +133,7 @@ function RightSidebar({
         return <ConnectedObjectsPanel />
       case 'config':
         return memoryEngineConfigEnabled
-          ? <SessionMemoryEnginePanel sessionId={activeSessionId} />
+          ? <SessionMemoryEnginePanel sessionId={activeSessionId} contextPath={contextState.activeContextPath} />
           : <UserPanel />
       default:
         return null
@@ -326,7 +328,7 @@ function RightSidebar({
   )
 }
 
-function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
+function SessionMemoryEnginePanel({ sessionId, contextPath }: { sessionId?: string; contextPath?: string }) {
   const guideDownloadHref = '/docs/session-memory-plugin-implementation-guide.md'
   const sampleProjectDownloadHref = '/guide-assets/session-memory-plugin-sample.zip'
   const [loading, setLoading] = useState(false)
@@ -342,6 +344,13 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
   const [recentCallsLoading, setRecentCallsLoading] = useState(false)
   const [recentCalls, setRecentCalls] = useState<SessionMemoryEngineCallLog[]>([])
   const [recentCallsErrorText, setRecentCallsErrorText] = useState<string | null>(null)
+  const [primaryRequestPreviewDialogOpen, setPrimaryRequestPreviewDialogOpen] = useState(false)
+  const [primaryRequestPreviewLoading, setPrimaryRequestPreviewLoading] = useState(false)
+  const [primaryRequestPreviewErrorText, setPrimaryRequestPreviewErrorText] = useState<string | null>(null)
+  const [primaryRequestPreview, setPrimaryRequestPreview] = useState<PrimaryModelLastRequestPreview | null>(null)
+  const [primaryRequestPreviewLoadedContextPath, setPrimaryRequestPreviewLoadedContextPath] = useState<string | null>(null)
+
+  const normalizedContextPath = contextPath && contextPath.trim() ? contextPath.trim() : '/'
 
   const loadRecentCalls = async (targetSessionId: string) => {
     setRecentCallsLoading(true)
@@ -357,6 +366,68 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
     }
   }
 
+  const loadPrimaryRequestPreview = async (targetSessionId: string, targetContextPath: string) => {
+    setPrimaryRequestPreviewLoading(true)
+    setPrimaryRequestPreviewErrorText(null)
+    try {
+      const result = await getPrimaryModelLastRequestPreview(targetSessionId, targetContextPath)
+      setPrimaryRequestPreview(result.found ? (result.item ?? null) : null)
+      setPrimaryRequestPreviewLoadedContextPath(targetContextPath)
+    } catch (error: any) {
+      setPrimaryRequestPreview(null)
+      setPrimaryRequestPreviewLoadedContextPath(targetContextPath)
+      setPrimaryRequestPreviewErrorText(error?.message || '加载 primary 请求预览失败')
+    } finally {
+      setPrimaryRequestPreviewLoading(false)
+    }
+  }
+
+  const handleOpenPrimaryRequestPreviewDialog = () => {
+    if (!sessionId) {
+      return
+    }
+
+    setPrimaryRequestPreviewDialogOpen(true)
+
+    if (primaryRequestPreviewLoading) {
+      return
+    }
+
+    // Always refresh when opening the dialog so users see the latest request.
+    void loadPrimaryRequestPreview(sessionId, normalizedContextPath)
+  }
+
+  const handleDownloadPrimaryRequestPreview = () => {
+    if (!primaryRequestPreview) {
+      return
+    }
+
+    const payload = {
+      occurredAt: primaryRequestPreview.occurredAt,
+      sessionId: primaryRequestPreview.sessionId,
+      contextPath: primaryRequestPreview.contextPath,
+      seq: primaryRequestPreview.seq,
+      turnIndex: primaryRequestPreview.turnIndex,
+      request: primaryRequestPreview.request,
+    }
+
+    const contextSuffix = primaryRequestPreview.contextPath
+      .replace(/^\//, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_') || 'root'
+    const timestamp = new Date(primaryRequestPreview.occurredAt).toISOString().replace(/[:.]/g, '-')
+    const fileName = `primary-request-${contextSuffix}-${timestamp}.json`
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(objectUrl)
+  }
+
   useEffect(() => {
     if (!sessionId) {
       setEnabled(false)
@@ -366,6 +437,10 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
       setLastTestedAt(null)
       setRecentCalls([])
       setRecentCallsErrorText(null)
+      setPrimaryRequestPreviewDialogOpen(false)
+      setPrimaryRequestPreview(null)
+      setPrimaryRequestPreviewErrorText(null)
+      setPrimaryRequestPreviewLoadedContextPath(null)
       setErrorText(null)
       setSuccessText(null)
       return
@@ -400,6 +475,30 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
       active = false
     }
   }, [sessionId])
+
+  useEffect(() => {
+    if (!sessionId || !primaryRequestPreviewDialogOpen || primaryRequestPreviewLoading) {
+      return
+    }
+    if (primaryRequestPreviewLoadedContextPath !== normalizedContextPath) {
+      void loadPrimaryRequestPreview(sessionId, normalizedContextPath)
+    }
+  }, [
+    sessionId,
+    normalizedContextPath,
+    primaryRequestPreviewDialogOpen,
+    primaryRequestPreviewLoading,
+    primaryRequestPreviewLoadedContextPath,
+  ])
+
+  const primaryRequestPreviewText = primaryRequestPreview
+    ? [
+        `contextPath: ${primaryRequestPreview.contextPath}`,
+        `时间: ${new Date(primaryRequestPreview.occurredAt).toLocaleString()} | seq: ${primaryRequestPreview.seq} | turn: ${primaryRequestPreview.turnIndex}`,
+        '',
+        JSON.stringify(primaryRequestPreview.request, null, 2),
+      ].join('\n')
+    : ''
 
   const handleTest = async () => {
     if (!sessionId) {
@@ -684,6 +783,57 @@ function SessionMemoryEnginePanel({ sessionId }: { sessionId?: string }) {
           </Button>
         </Box>
       </Paper>
+
+      <Paper
+        elevation={0}
+        sx={{
+          p: 2,
+          borderRadius: 2,
+          border: '1px solid',
+          borderColor: 'divider',
+          bgcolor: 'surface.main',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1,
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
+          <Button
+            size="small"
+            variant="text"
+            onClick={handleOpenPrimaryRequestPreviewDialog}
+            sx={{ textTransform: 'none', minWidth: 'auto', px: 0 }}
+          >
+            预览最近请求
+          </Button>
+        </Box>
+
+        <Typography variant="caption" color="text.secondary">
+          contextPath：{normalizedContextPath}
+        </Typography>
+      </Paper>
+
+      <FilePreviewDialog
+        open={primaryRequestPreviewDialogOpen}
+        mode="text"
+        title="Primary 请求预览"
+        loading={primaryRequestPreviewLoading}
+        canDownload={Boolean(primaryRequestPreview)}
+        textContent={primaryRequestPreviewErrorText
+          ? `加载失败\n${primaryRequestPreviewErrorText}`
+          : primaryRequestPreview
+            ? primaryRequestPreviewText
+            : '当前 context_path 暂无 primary 请求记录。'}
+        actionLabel="下载"
+        onRefresh={() => {
+          if (!sessionId) {
+            return
+          }
+          void loadPrimaryRequestPreview(sessionId, normalizedContextPath)
+        }}
+        onClose={() => setPrimaryRequestPreviewDialogOpen(false)}
+        onDownload={handleDownloadPrimaryRequestPreview}
+      />
     </Box>
   )
 }

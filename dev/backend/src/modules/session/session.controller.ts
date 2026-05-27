@@ -104,6 +104,25 @@ export class SessionController {
     };
   }
 
+  @Get(':sessionId/primary-model/last-request')
+  @ApiOperation({ summary: '获取当前 context_path 最近一次发给 primary 模型的完整请求' })
+  @UseGuards(SessionOwnershipGuard, SessionMemoryEngineFeatureGuard)
+  async getPrimaryModelLastRequest(
+    @Param('sessionId') sessionId: string,
+    @Query('contextPath') contextPathRaw?: string,
+  ) {
+    if (!contextPathRaw) {
+      throw new BadRequestException('Invalid contextPath');
+    }
+    const contextPath = this.parseContextPath(contextPathRaw);
+    const item = this.aiHandlerService.getLastPrimaryModelRequestPreview(sessionId, contextPath);
+    return {
+      found: Boolean(item),
+      contextPath,
+      ...(item ? { item } : {}),
+    };
+  }
+
   private parseContextPath(rawContextPath: string): string {
     try {
       const decoded = decodeURIComponent(rawContextPath);

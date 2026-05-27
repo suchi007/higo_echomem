@@ -1,6 +1,8 @@
 import { Box, type BoxProps } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material/styles'
 import remarkGfm from 'remark-gfm'
+import 'katex/dist/katex.min.css'
+import { math } from '@streamdown/math'
 import { mermaid } from '@streamdown/mermaid'
 import { Streamdown } from 'streamdown'
 import type { PluggableList } from 'unified'
@@ -206,7 +208,7 @@ export function MarkdownRenderer({
         skipHtml
         controls={false}
         linkSafety={{ enabled: false }}
-        plugins={{ mermaid }}
+        plugins={{ mermaid, math }}
       >
         {content}
       </Streamdown>

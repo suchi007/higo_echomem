@@ -359,6 +359,29 @@ export interface SessionMemoryEngineCallLogsResponse {
   items: SessionMemoryEngineCallLog[]
 }
 
+export interface PrimaryModelLastRequestPreview {
+  occurredAt: string
+  sessionId: string
+  contextPath: string
+  seq: number
+  turnIndex: number
+  request: {
+    model: string
+    messages: unknown[]
+    temperature: number
+    max_tokens: number
+    stream: true
+    tools?: unknown[]
+    tool_choice?: 'auto'
+  }
+}
+
+export interface PrimaryModelLastRequestPreviewResponse {
+  found: boolean
+  contextPath: string
+  item?: PrimaryModelLastRequestPreview
+}
+
 // ==================== 连接对象 (Connected Object) ====================
 
 export interface ConnectedObject {

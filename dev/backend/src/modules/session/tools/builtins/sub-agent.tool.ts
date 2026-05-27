@@ -300,7 +300,7 @@ async function runSubAgentAndCollectConclusion(
   signal?: AbortSignal,
   isAborted?: () => boolean,
   onStarted?: (seq: number) => void,
-  abortPromise?: Promise<never>,
+  abortPromise?: Promise<void>,
 ): Promise<string> {
   if (isAborted?.() || signal?.aborted) {
     throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
@@ -404,7 +404,12 @@ async function runSubAgentAndCollectConclusion(
       })();
 
       if (abortPromise) {
-        await Promise.race([reader, abortPromise]);
+        await Promise.race([
+          reader,
+          abortPromise.then(() => {
+            throw new Error('AGENT_002: 子代理执行失败（请求已取消）');
+          }),
+        ]);
       } else {
         await reader;
       }
@@ -736,10 +741,19 @@ export const subAgentExecutor: ToolExecutor = (args, context, onOutputStream, on
   let manuallyAborted = false;
   const activeRuns = new Map<string, { seq: number | null; contextPath: string }>();
 
-  let rejectAbortPromise: ((reason?: any) => void) | null = null;
-  const abortPromise = new Promise<never>((_, reject) => {
-    rejectAbortPromise = reject;
+  let resolveAbortPromise: (() => void) | null = null;
+  const abortPromise = new Promise<void>((resolve) => {
+    resolveAbortPromise = resolve;
   });
+
+  let abortListener: (() => void) | null = null;
+
+  const cleanupAbortListener = (): void => {
+    if (signal && abortListener) {
+      signal.removeEventListener('abort', abortListener);
+      abortListener = null;
+    }
+  };
 
   const emitAbort = (): void => {
     if (manuallyAborted) {
@@ -756,16 +770,19 @@ export const subAgentExecutor: ToolExecutor = (args, context, onOutputStream, on
       }
     }
 
-    rejectAbortPromise?.(new Error('AGENT_002: 子代理执行失败（请求已取消）'));
+    resolveAbortPromise?.();
+    resolveAbortPromise = null;
+    cleanupAbortListener();
   };
 
   if (signal) {
     if (signal.aborted) {
       emitAbort();
     } else {
-      signal.addEventListener('abort', () => {
+      abortListener = () => {
         emitAbort();
-      }, { once: true });
+      };
+      signal.addEventListener('abort', abortListener, { once: true });
     }
   }
 
@@ -1052,7 +1069,9 @@ export const subAgentExecutor: ToolExecutor = (args, context, onOutputStream, on
     } finally {
       activeRuns.delete(legacyRunKey);
     }
-  })();
+  })().finally(() => {
+    cleanupAbortListener();
+  });
 
   return {
     result: resultPromise,

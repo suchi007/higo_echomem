@@ -176,7 +176,7 @@ export class MessageController {
     try {
       // 获取上下文锁
       const acquired = await this.sessionQueueService.tryAcquireLock(sessionId, contextPath);
-      
+
       if (!acquired) {
         return {
           code: 1,
@@ -197,6 +197,90 @@ export class MessageController {
         contextPath,
         images,
       );
+
+      // echo_commit CLI: trigger EchoMem full memory extraction
+      if (content?.trim() === '/echo_commit') {
+        const echoMemBase = (process.env.GLOBAL_MEMORY_ENGINE_ENDPOINT || 'http://localhost:18080/higo/v1/session-engine')
+          .replace('/higo/v1/session-engine', '');
+        const accountId = `higo_${user.id}`;
+
+        let resultText = '';
+        try {
+          const res = await fetch(`${echoMemBase}/sessions/${sessionId}/echo-commit`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-account-id': accountId,
+              'x-user-id': user.id,
+            },
+            body: JSON.stringify({}),
+          });
+          const data = await res.json() as any;
+          if (data.status === 'ok') {
+            const inc = data.incremental;
+            const back = data.backfill;
+            const total = data.total;
+            resultText = [
+              '**EchoMem 记忆提取完成**',
+              '',
+              `| 阶段 | 新增原子 | 更新原子 | 失效原子 | 新增关系 |`,
+              `|------|---------|---------|---------|---------|`,
+              `| 增量提取 | ${inc.atoms_added} | ${inc.atoms_updated} | ${inc.atoms_invalidated} | ${inc.relations_added} |`,
+              `| 回溯补全 | ${back.atoms_added} | ${back.atoms_updated} | ${back.atoms_invalidated} | ${back.relations_added} |`,
+              `| **总计** | **${total.atoms_added}** | **${total.atoms_updated}** | **${total.atoms_invalidated}** | **${total.relations_added}** |`,
+            ].join('\n');
+          } else {
+            resultText = `记忆提取异常：${JSON.stringify(data)}`;
+          }
+        } catch (err: any) {
+          resultText = `记忆提取失败：${err.message || String(err)}`;
+        }
+
+        // 创建独立的 assistant 消息作为结果载体
+        const assistantMessage = await this.messageService.createMessage(
+          sessionId,
+          '',
+          contextPath,
+        );
+
+        // 在 assistant 消息上创建结果 section
+        await this.messageService.createSection(sessionId, assistantMessage.seq, contextPath, {
+          type: 'content',
+          content: resultText,
+          completed: true,
+          lastChunkIndex: 0,
+        });
+
+        // 标记 assistant 消息已完成
+        await this.messageService.updateMessageStopReason(sessionId, assistantMessage.seq, contextPath, 'stop');
+
+        // 释放锁
+        this.sessionQueueService.releaseLock(sessionId, contextPath);
+
+        // 立即返回消息（从用户消息开始查，同时包含用户消息 + assistant 消息）
+        const result = await this.messageService.getMessages(
+          sessionId,
+          afterSeq,
+          contextPath,
+          undefined,
+          limit,
+        );
+        const latestFocus = await this.messageService.getLatestFocusSnapshot(sessionId, contextPath);
+        const session = await this.sessionService.findOne(user.id, sessionId);
+
+        return {
+          code: 0,
+          data: {
+            success: true,
+            latestSeq: result.latestSeq,
+            latestContextSeq: result.latestContextSeq,
+            latestFocus,
+            title: session?.title || '新会话',
+            messages: result.messages,
+            hasMore: result.hasMore,
+          },
+        };
+      }
 
       // 启动 AI Handler
       this.aiHandlerService.startHandler(

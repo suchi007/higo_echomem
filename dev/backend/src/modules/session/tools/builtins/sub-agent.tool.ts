@@ -155,12 +155,32 @@ function normalizeContextPath(value: unknown): string {
   return raw;
 }
 
+const MAX_SUB_AGENT_DEPTH = 3;
+
+function getSubAgentDepth(contextPath: string): number {
+  let count = 0;
+  let pos = 0;
+  while ((pos = contextPath.indexOf('@ephemeral', pos)) !== -1) {
+    count++;
+    pos += 1;
+  }
+  return count;
+}
+
 function validateSubAgentTargetPath(callerPath: string, targetPath: string): void {
   const childPathHint = '仅接受当前 context_path 的子路径（可多层）';
 
   // 规则 A：禁止自调用。
   if (callerPath === targetPath) {
     throw new Error(`AGENT_004: 子代理目标上下文非法（SELF_CALL_FORBIDDEN，${childPathHint}）`);
+  }
+
+  // 规则 F：限制子代理嵌套深度，防止无限递归。
+  const targetDepth = getSubAgentDepth(targetPath);
+  if (targetDepth > MAX_SUB_AGENT_DEPTH) {
+    throw new Error(
+      `AGENT_004: 子代理目标上下文非法（MAX_DEPTH_EXCEEDED，最大嵌套深度 ${MAX_SUB_AGENT_DEPTH} 层）`
+    );
   }
 
   // 规则 E：根上下文可调用任意非根绝对路径。
@@ -291,6 +311,8 @@ function listPersistentSubAgents(contextData: object): Array<Omit<PersistentSubA
     }));
 }
 
+const SUB_AGENT_TIMEOUT_MS = 60000;
+
 async function runSubAgentAndCollectConclusion(
   sessionId: string,
   contextPath: string,
@@ -309,6 +331,16 @@ async function runSubAgentAndCollectConclusion(
   if (!messageServiceRef || !handlerServiceRef) {
     throw new Error('AGENT_002: 子代理执行失败（服务未初始化）');
   }
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`AGENT_002: 子代理执行失败（超时：${SUB_AGENT_TIMEOUT_MS}ms）`));
+    }, SUB_AGENT_TIMEOUT_MS);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new Error('AGENT_002: 子代理执行失败（请求已取消）'));
+    });
+  });
 
   const runSingleRound = async (roundPrompt: string): Promise<string | null> => {
     const reserved = handlerServiceRef!.tryReserveContextStart
@@ -431,7 +463,10 @@ async function runSubAgentAndCollectConclusion(
     '如果你认为任务已完成，也必须先提交 report 再结束。',
   ].join('\n');
 
-  const firstRoundConclusion = await runSingleRound(prompt);
+  const firstRoundConclusion = await Promise.race([
+    runSingleRound(prompt),
+    timeoutPromise,
+  ]);
   if (firstRoundConclusion) {
     onViewSnapshot?.({
       feature: 'content_snapshot',
@@ -454,7 +489,10 @@ async function runSubAgentAndCollectConclusion(
     },
   });
 
-  const secondRoundConclusion = await runSingleRound(retryPrompt);
+  const secondRoundConclusion = await Promise.race([
+    runSingleRound(retryPrompt),
+    timeoutPromise,
+  ]);
   if (secondRoundConclusion) {
     onViewSnapshot?.({
       feature: 'content_snapshot',
@@ -1038,7 +1076,11 @@ export const subAgentExecutor: ToolExecutor = (args, context, onOutputStream, on
     }
 
     const callerContextPath = normalizeContextPath(context.contextPath || '/');
-    const normalizedContextPath = normalizeContextPath(legacyArgs.context_path);
+    // context_path is optional in legacy mode; fallback to ephemeral path when omitted.
+    const hasExplicitContextPath = typeof legacyArgs.context_path === 'string' && legacyArgs.context_path.trim().length > 0;
+    const normalizedContextPath = hasExplicitContextPath
+      ? normalizeContextPath(legacyArgs.context_path)
+      : buildEphemeralContextPath(callerContextPath, 'sub-agent', 'legacy');
     validateSubAgentTargetPath(callerContextPath, normalizedContextPath);
     const legacyRunKey = 'legacy';
     activeRuns.set(legacyRunKey, { seq: null, contextPath: normalizedContextPath });

@@ -44,17 +44,33 @@ export const memoryQueryViaEngineExecutor: ToolExecutor = (args, context): ToolE
       throw new Error('MEMORY_ENGINE_QUERY_FAILED: memory engine service unavailable');
     }
 
-    const {
+    let {
       action,
       query,
     } = args as MemoryQueryViaEngineArgs;
+
+    // Model may emit query as a JSON string instead of a nested object.
+    // Attempt to parse it so downstream validation passes.
+    const rawQuery: unknown = query;
+    if (typeof rawQuery === 'string' && rawQuery.trim()) {
+      try {
+        const parsed = JSON.parse(rawQuery.trim());
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          query = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // leave as-is so validation below produces a clean error
+      }
+    }
 
     if (action !== 'help' && action !== 'query') {
       throw new Error('MEMORY_ENGINE_QUERY_FAILED: action must be help or query');
     }
 
     const config = await sessionMemoryEngineServiceRef.getConfig(context.sessionId);
-    if (!config.enabled || !config.endpoint) {
+    const globalEndpoint = String(process.env.GLOBAL_MEMORY_ENGINE_ENDPOINT || '').trim();
+    const endpoint = config.enabled && config.endpoint ? config.endpoint : globalEndpoint;
+    if (!endpoint) {
       throw new Error('MEMORY_ENGINE_QUERY_UNAVAILABLE: custom memory engine is not enabled for current session');
     }
 
@@ -66,14 +82,14 @@ export const memoryQueryViaEngineExecutor: ToolExecutor = (args, context): ToolE
     }
 
     return sessionMemoryEngineServiceRef.queryMemoryByEngine({
-      endpoint: config.endpoint,
+      endpoint,
       sessionId: context.sessionId,
       contextPath: context.contextPath,
       seq: context.seq,
       subSeq: 0,
       action,
       queryPayload: action === 'query' ? query : undefined,
-      timeoutMs: 8000,
+      timeoutMs: 20000,
     });
   })();
 

@@ -26,6 +26,7 @@ import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong'
 import AccountTree from '@mui/icons-material/AccountTree'
 import DeviceHub from '@mui/icons-material/DeviceHub'
 import SettingsSuggest from '@mui/icons-material/SettingsSuggest'
+import Hub from '@mui/icons-material/Hub'
 import Close from '@mui/icons-material/Close'
 import Logout from '@mui/icons-material/Logout'
 import ExpandMore from '@mui/icons-material/ExpandMore'
@@ -70,6 +71,9 @@ interface RightSidebarProps {
   variant?: 'persistent' | 'temporary'
 }
 
+const MIN_PANEL_WIDTH = 280
+const MAX_PANEL_WIDTH_RATIO = 0.85
+
 function RightSidebar({
   open,
   width,
@@ -81,7 +85,53 @@ function RightSidebar({
   onClose,
   variant,
 }: RightSidebarProps) {
-  const drawerWidth = width ?? DRAWER_WIDTH
+  const baseWidth = typeof width === 'number' ? width : DRAWER_WIDTH
+  const [panelWidth, setPanelWidth] = useState<number>(baseWidth)
+  const isResizing = useRef(false)
+  const startX = useRef(0)
+  const startWidth = useRef(0)
+  const handleMouseMoveRef = useRef<((e: MouseEvent) => void) | undefined>(undefined)
+  const handleMouseUpRef = useRef<(() => void) | undefined>(undefined)
+
+  useEffect(() => {
+    if (typeof width === 'number') {
+      setPanelWidth(width)
+    }
+  }, [width])
+
+  const handleResizeMouseDown = (e: React.MouseEvent) => {
+    if (typeof width !== 'number') return
+    isResizing.current = true
+    startX.current = e.clientX
+    startWidth.current = panelWidth
+
+    handleMouseMoveRef.current = (e: MouseEvent) => {
+      if (!isResizing.current) return
+      const delta = startX.current - e.clientX
+      const maxW = window.innerWidth * MAX_PANEL_WIDTH_RATIO
+      const newWidth = Math.max(MIN_PANEL_WIDTH, Math.min(maxW, startWidth.current + delta))
+      setPanelWidth(newWidth)
+    }
+
+    handleMouseUpRef.current = () => {
+      isResizing.current = false
+      if (handleMouseMoveRef.current) {
+        document.removeEventListener('mousemove', handleMouseMoveRef.current)
+      }
+      if (handleMouseUpRef.current) {
+        document.removeEventListener('mouseup', handleMouseUpRef.current)
+      }
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+
+    document.addEventListener('mousemove', handleMouseMoveRef.current)
+    document.addEventListener('mouseup', handleMouseUpRef.current)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  const drawerWidth = typeof width === 'number' ? panelWidth : width
   const tabsRef = useRef<HTMLDivElement | null>(null)
   const [focusMaximized, setFocusMaximized] = useState(false)
   const [contextState, setContextState] = useState<SessionContextPanelState>({
@@ -135,6 +185,17 @@ function RightSidebar({
         return memoryEngineConfigEnabled
           ? <SessionMemoryEnginePanel sessionId={activeSessionId} contextPath={contextState.activeContextPath} />
           : <UserPanel />
+      case 'graph':
+        return (
+          <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex' }}>
+            <Box
+              component="iframe"
+              src="/graph-memory.html"
+              title="图记忆 3D 可视化"
+              sx={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
+            />
+          </Box>
+        )
       default:
         return null
     }
@@ -154,6 +215,8 @@ function RightSidebar({
         return '连接对象'
       case 'config':
         return memoryEngineConfigEnabled ? '会话配置' : '用户信息'
+      case 'graph':
+        return '图记忆'
       default:
         return '工具面板'
     }
@@ -162,7 +225,26 @@ function RightSidebar({
   const hideTabStrip = activeTab === 'focus' && focusMaximized
 
   const drawerContent = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative' }}>
+      {/* Resize handle */}
+      {typeof width === 'number' && (
+        <Box
+          onMouseDown={handleResizeMouseDown}
+          sx={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 6,
+            cursor: 'col-resize',
+            zIndex: 10,
+            transition: 'background-color 0.15s',
+            '&:hover': {
+              backgroundColor: 'rgba(103, 80, 164, 0.25)',
+            },
+          }}
+        />
+      )}
       {/* 标题栏 - 显示当前面板标题 */}
       <Box
         sx={{
@@ -269,6 +351,17 @@ function RightSidebar({
               },
             }}
           />
+          <Tab
+            value="graph"
+            icon={<Hub sx={{ fontSize: 20 }} />}
+            sx={{
+              minHeight: 48,
+              color: 'text.secondary',
+              '&.Mui-selected': {
+                color: '#6750A4',
+              },
+            }}
+          />
           {memoryEngineConfigEnabled && (
             <Tab
               value="config"
@@ -289,10 +382,10 @@ function RightSidebar({
         sx={{
           flex: 1,
           minHeight: 0,
-          p: activeTab === 'focus' && focusMaximized ? 0 : 2,
-          overflow: activeTab === 'focus' ? 'hidden' : 'auto',
-          display: activeTab === 'focus' ? 'flex' : 'block',
-          flexDirection: activeTab === 'focus' ? 'column' : undefined,
+          p: (activeTab === 'focus' && focusMaximized) || activeTab === 'graph' ? 0 : 2,
+          overflow: activeTab === 'focus' || activeTab === 'graph' ? 'hidden' : 'auto',
+          display: activeTab === 'focus' || activeTab === 'graph' ? 'flex' : 'block',
+          flexDirection: activeTab === 'focus' || activeTab === 'graph' ? 'column' : undefined,
         }}
       >
         {renderPanel()}

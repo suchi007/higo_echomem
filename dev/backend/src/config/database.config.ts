@@ -33,7 +33,7 @@ const databaseConfig = registerAs('database', () => {
     return {
       type: 'sqlite',
       database: sqliteDatabase,
-      synchronize: false,
+      synchronize: process.env.DB_SYNCHRONIZE === 'true',
       logging: true,
       entities: ['src/**/*.entity.ts'],
       migrations: [InitialSchema1700000000000, AddSectionType1710000000000, AddSectionError1710100000000, AddSectionToolExecutionState1740000000000, AddToolCallIdColumn1741800000000, AddSSHEnvironment1742100000000, RemoveSshEnvStatus1742200000000, AddSshEnvironmentOwner1742300000000, AddSshProvisionFields1742500000000, AddRefreshTokens1743400000000, AddInviteCodes1745000000000, ReviseAccessMappingsDomainModel1745100000000, AddMessageFocus1745200000000, AddSshCapabilityAuthBinding1745500000000, AddSshReconnectLifecycleFields1745600000000, AddSshEnvironmentLastActiveAt1745700000000, AddSessionMemoryEngines1746100000000],

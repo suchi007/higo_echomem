@@ -282,7 +282,7 @@ export class SessionMemoryEngineService {
       const transformResult = await this.postJson(
         normalizedEndpoint,
         transformPayload,
-        10000,
+        30000,
       );
 
       if (!transformResult.response.ok || transformResult.payload?.ok !== true) {
@@ -530,7 +530,7 @@ export class SessionMemoryEngineService {
       const resultResponse = await this.postJson(
         normalizedEndpoint,
         requestBody,
-        5000,
+        15000,
       );
 
       if (!resultResponse.response.ok || resultResponse.payload?.ok !== true) {

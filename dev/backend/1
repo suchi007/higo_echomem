@@ -1,0 +1,109 @@
+[2026-05-31T04:52:29.196Z] [401] POST /v1/auth/login - 用户名或密码错误
+[2026-05-31T04:52:29.196Z] [401] POST /v1/auth/login - 用户名或密码错误
+env: #: No such file or directory
+env: #: No such file or directory
+env: memory/higo/data/database/higo_office.db: No such file or directory
+env: memory/higo/data/database/higo_office.db: No such file or directory
+node:internal/modules/cjs/loader:1478
+  throw err;
+  ^
+
+Error: Cannot find module '../ssh/ssh.module'
+Require stack:
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/app.module.js
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/main.js
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1475:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1048:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1072:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1093:12)
+    at Module._load (node:internal/modules/cjs/loader:1261:25)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1575:12)
+    at require (node:internal/modules/helpers:191:16)
+    at Object.<anonymous> (/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js:23:22)
+    at Module._compile (node:internal/modules/cjs/loader:1829:14) {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js',
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/app.module.js',
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/main.js'
+  ]
+}
+
+Node.js v25.9.0
+node:internal/modules/cjs/loader:1478
+  throw err;
+  ^
+
+Error: Cannot find module '../ssh/ssh.module'
+Require stack:
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/app.module.js
+- /Users/su/Desktop/echo memory/higo/dev/backend/dist/src/main.js
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1475:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1048:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1072:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1093:12)
+    at Module._load (node:internal/modules/cjs/loader:1261:25)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1575:12)
+    at require (node:internal/modules/helpers:191:16)
+    at Object.<anonymous> (/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js:23:22)
+    at Module._compile (node:internal/modules/cjs/loader:1829:14) {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/modules/auth/auth.module.js',
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/app.module.js',
+    '/Users/su/Desktop/echo memory/higo/dev/backend/dist/src/main.js'
+  ]
+}
+
+Node.js v25.9.0
+[2026-05-31T05:15:06.057Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T05:15:06.057Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T05:15:06.058Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T05:15:06.058Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:22.788Z] [401] GET /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:22.788Z] [401] GET /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:22.789Z] [401] POST /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/context-paths/%2F/messages - Unauthorized
+[2026-05-31T07:20:22.789Z] [401] POST /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/context-paths/%2F/messages - Unauthorized
+[2026-05-31T07:20:22.790Z] [401] GET /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/memory-engine - Unauthorized
+[2026-05-31T07:20:22.790Z] [401] GET /v1/sessions/42f72184-1ee5-4486-8188-7ed68f78ede0/memory-engine - Unauthorized
+[2026-05-31T07:20:26.456Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.456Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.456Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.456Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.487Z] [401] GET /v1/sessions - Unauthorized
+[2026-05-31T07:20:26.487Z] [401] GET /v1/sessions - Unauthorized
+[2026-05-31T07:20:26.488Z] [401] GET /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:26.488Z] [401] GET /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:26.489Z] [401] POST /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/context-paths/%2F/messages - Unauthorized
+[2026-05-31T07:20:26.489Z] [401] POST /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/context-paths/%2F/messages - Unauthorized
+[2026-05-31T07:20:26.490Z] [401] GET /v1/sessions - Unauthorized
+[2026-05-31T07:20:26.490Z] [401] GET /v1/sessions - Unauthorized
+[2026-05-31T07:20:26.490Z] [401] GET /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:26.490Z] [401] GET /v1/sessions/6b0009f4-c099-4163-8bf6-36f02ba47ef5/session-events?include_snapshot=1 - Unauthorized
+[2026-05-31T07:20:26.512Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.512Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.641Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.641Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.642Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:26.642Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:28.544Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:28.544Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:28.545Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:28.545Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:30.057Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:30.057Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:30.058Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-05-31T07:20:30.058Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+(node:64780) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[2026-06-02T12:14:39.370Z] [404] POST /api/auth/register - Cannot POST /api/auth/register
+[2026-06-02T12:14:50.289Z] [404] POST /auth/register - Cannot POST /auth/register
+[2026-06-02T12:14:57.376Z] [400] POST /v1/auth/register - inviteCode must be shorter than or equal to 32 characters,inviteCode must be longer than or equal to 6 characters,inviteCode must be a string
+[2026-06-02T12:17:35.874Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-06-02T12:17:35.875Z] [401] POST /v1/auth/refresh - 无效的刷新令牌
+[2026-06-02T15:19:53.675Z] [401] GET /v1/sessions/fc2ebdd2-42df-4309-858f-c06524fa94ef/session-events?include_snapshot=1 - Unauthorized
+[2026-06-02T15:19:53.679Z] [401] POST /v1/sessions/fc2ebdd2-42df-4309-858f-c06524fa94ef/context-paths/%2F/messages - Unauthorized

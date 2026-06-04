@@ -44,7 +44,7 @@ if (dbType === 'sqlite') {
   dataSourceConfig = {
     type: 'sqlite',
     database: sqliteDatabase,
-    synchronize: false,
+    synchronize: process.env.DB_SYNCHRONIZE === 'true',
     logging: true,
     entities: ['src/**/*.entity.ts'],
     migrations: [

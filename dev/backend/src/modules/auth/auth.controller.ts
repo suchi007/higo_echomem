@@ -61,7 +61,7 @@ export class AuthController {
     }
 
     const normalized = rawDomain.replace(/^\.+/, '');
-    if (!normalized) {
+    if (!normalized || normalized === 'localhost') {
       return undefined;
     }
 
